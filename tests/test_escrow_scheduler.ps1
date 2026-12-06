@@ -36,7 +36,7 @@ $init = (Invoke-RestMethod -Uri "$JAVA_URL/api/bookings/initiate" -Method Post `
     -Body (@{ eventId = $evId; ticketTierId = $trId; idempotencyKey = $k } | ConvertTo-Json)).data
 $ver = (Invoke-RestMethod -Uri "$JAVA_URL/api/bookings/verify" -Method Post `
     -Headers @{ Authorization = "Bearer $($attRes.accessToken)" } -ContentType "application/json" `
-    -Body (@{ razorpayOrderId = $init.razorpayOrderId; razorpayPaymentId = "pay_sched_$suffix"; razorpaySignature = "sig_$suffix"; idempotencyKey = $k } | ConvertTo-Json)).data
+    -Body (@{ razorpayOrderId = $init.razorpayOrderId; razorpayPaymentId = "pay_sched_$suffix"; razorpaySignature = "sig_$suffix"; idempotencyKey = $k; eventId = $evId; ticketTierId = $trId } | ConvertTo-Json)).data
 
 $targetEvId = $ver.eventId
 psql -U postgres -d antiscam_ticketing -c "UPDATE escrow_transfers SET on_hold_until = NOW() + INTERVAL '15 seconds', status = 'ON_HOLD' WHERE event_id = $targetEvId;" | Out-Null

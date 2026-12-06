@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 $JAVA_URL = "http://localhost:8080"
 $PY_URL   = "http://localhost:8000"
 $suffix   = Get-Random -Minimum 10000 -Maximum 99999
@@ -46,7 +46,7 @@ for ($i = 1; $i -le 4; $i++) {
         -Body (@{ eventId = $evId; ticketTierId = $trId; idempotencyKey = $k } | ConvertTo-Json)).data
     $ver = (Invoke-RestMethod -Uri "$JAVA_URL/api/bookings/verify" -Method Post `
         -Headers @{ Authorization = "Bearer $($b.accessToken)" } -ContentType "application/json" `
-        -Body (@{ razorpayOrderId = $init.razorpayOrderId; razorpayPaymentId = "pay_adv_${suffix}_$i"; razorpaySignature = "sig_$i"; idempotencyKey = $k } | ConvertTo-Json)).data
+        -Body (@{ razorpayOrderId = $init.razorpayOrderId; razorpayPaymentId = "pay_adv_${suffix}_$i"; razorpaySignature = "sig_$i"; idempotencyKey = $k; eventId = $evId; ticketTierId = $trId } | ConvertTo-Json)).data
     $buyers += @{ userId = $b.user.id; ticketId = $ver.id; eventId = $ver.eventId }
 }
 

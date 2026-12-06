@@ -1,5 +1,7 @@
 package com.antiscam.ticketing.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -12,17 +14,29 @@ public class VenueDispute {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "event_id", nullable = false)
     private Event event;
 
+    @Column(name = "event_id", insertable = false, updatable = false)
+    private Long eventId;
+
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "reporter_user_id", nullable = false)
     private User reporter;
 
+    @Column(name = "reporter_user_id", insertable = false, updatable = false)
+    private Long reporterUserId;
+
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "ticket_id")
     private Ticket ticket;
+
+    @Column(name = "ticket_id", insertable = false, updatable = false)
+    private Long ticketId;
 
     @Column(name = "reporter_latitude", nullable = false, precision = 10, scale = 7)
     private BigDecimal reporterLatitude;
@@ -71,10 +85,16 @@ public class VenueDispute {
     public void setId(Long id) { this.id = id; }
     public Event getEvent() { return event; }
     public void setEvent(Event event) { this.event = event; }
+    @JsonProperty("eventId")
+    public Long getEventId() { return eventId != null ? eventId : (event != null ? event.getId() : null); }
     public User getReporter() { return reporter; }
     public void setReporter(User reporter) { this.reporter = reporter; }
+    @JsonProperty("reporterUserId")
+    public Long getReporterUserId() { return reporterUserId != null ? reporterUserId : (reporter != null ? reporter.getId() : null); }
     public Ticket getTicket() { return ticket; }
     public void setTicket(Ticket ticket) { this.ticket = ticket; }
+    @JsonProperty("ticketId")
+    public Long getTicketId() { return ticketId != null ? ticketId : (ticket != null ? ticket.getId() : null); }
     public BigDecimal getReporterLatitude() { return reporterLatitude; }
     public void setReporterLatitude(BigDecimal reporterLatitude) { this.reporterLatitude = reporterLatitude; }
     public BigDecimal getReporterLongitude() { return reporterLongitude; }

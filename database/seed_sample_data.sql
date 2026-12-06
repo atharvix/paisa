@@ -58,6 +58,15 @@ SET start_time          = NOW() + INTERVAL '3 days',
     cover_template      = COALESCE(cover_template, 'blueprint')
 WHERE title = 'Bengaluru AI & Distributed Systems Summit 2026';
 
+UPDATE escrow_transfers et
+SET on_hold_until  = e.escrow_release_time,
+    status         = 'ON_HOLD',
+    dispute_reason = NULL,
+    released_at    = NULL
+FROM events e
+WHERE et.event_id = e.id
+  AND e.title = 'Bengaluru AI & Distributed Systems Summit 2026';
+
 -- 4. Insert diverse sample events (Free instant RSVP, Host-approval + custom questions, Paid escrow + custom questions, Music, Pending admin queue, Past archive)
 INSERT INTO events (host_id, title, description_markdown, venue_name, venue_address, venue_latitude, venue_longitude, start_time, end_time, escrow_release_time, status, venue_booking_proof_url, requires_approval, cover_index, cover_template, category, registration_questions)
 SELECT u.id,

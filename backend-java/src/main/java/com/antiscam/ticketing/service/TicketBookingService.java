@@ -11,7 +11,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -20,6 +23,14 @@ import java.util.stream.Collectors;
 public class TicketBookingService {
 
     private static final Logger log = LoggerFactory.getLogger(TicketBookingService.class);
+
+    // Maps recent initiateBooking idempotencyKey / orderId -> reserved tierId so legacy verify callers hit their exact tier.
+    private final Map<String, Long> pendingTierByKey = Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, false) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > 5000;
+        }
+    });
 
     private final TicketRepository ticketRepository;
     private final TicketTierRepository ticketTierRepository;
@@ -138,6 +149,9 @@ public class TicketBookingService {
                 receiptId
         );
 
+        pendingTierByKey.put(request.getIdempotencyKey(), tier.getId());
+        pendingTierByKey.put(razorpayOrderId, tier.getId());
+
         CheckoutDTOs.OrderInitiateResponse response = new CheckoutDTOs.OrderInitiateResponse();
         response.setRazorpayOrderId(razorpayOrderId);
         response.setAmount(grossAmount);
@@ -178,15 +192,25 @@ public class TicketBookingService {
         }
 
         // Re-lock the ticket tier to convert the reserved seat into a permanently sold seat.
+        Long resolvedTierId = request.getTicketTierId();
+        if (resolvedTierId == null) {
+            resolvedTierId = pendingTierByKey.remove(request.getIdempotencyKey());
+            Long byOrder = pendingTierByKey.remove(request.getRazorpayOrderId());
+            if (resolvedTierId == null) resolvedTierId = byOrder;
+        } else {
+            pendingTierByKey.remove(request.getIdempotencyKey());
+            pendingTierByKey.remove(request.getRazorpayOrderId());
+        }
+
         TicketTier tier;
-        if (request.getTicketTierId() != null) {
-            tier = ticketTierRepository.findByIdForUpdate(request.getTicketTierId())
+        if (resolvedTierId != null) {
+            tier = ticketTierRepository.findByIdForUpdate(resolvedTierId)
                     .orElseThrow(() -> new IllegalArgumentException("Ticket tier not found"));
             if (request.getEventId() != null && !tier.getEvent().getId().equals(request.getEventId())) {
                 throw new IllegalArgumentException("Ticket tier does not belong to this event");
             }
         } else {
-            // Legacy clients that do not send the tier: fall back to the first tier holding a reservation.
+            // Legacy clients that do not send the tier after restart: fall back to the first tier holding a reservation.
             List<TicketTier> candidateTiers = ticketTierRepository.findAll();
             TicketTier candidate = candidateTiers.stream()
                     .filter(t -> t.getReservedCount() > 0)

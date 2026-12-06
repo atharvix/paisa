@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 $JAVA_URL = "http://localhost:8080"
 $PY_URL   = "http://localhost:8000"
 $suffix   = Get-Random -Minimum 10000 -Maximum 99999
@@ -56,6 +56,8 @@ $ticket = (Invoke-RestMethod -Uri "$JAVA_URL/api/bookings/verify" -Method Post `
         razorpayPaymentId = "pay_e2e_$suffix"
         razorpaySignature = "sig_e2e_$suffix"
         idempotencyKey    = $idempKey
+        eventId           = $evId
+        ticketTierId      = $trId
     } | ConvertTo-Json)).data
 
 if ($ticket.status -ne "PAID_HELD_IN_ESCROW") { throw "Expected PAID_HELD_IN_ESCROW, got $($ticket.status)" }
@@ -68,6 +70,8 @@ $dupTicket = (Invoke-RestMethod -Uri "$JAVA_URL/api/bookings/verify" -Method Pos
         razorpayPaymentId = "pay_e2e_$suffix"
         razorpaySignature = "sig_e2e_$suffix"
         idempotencyKey    = $idempKey
+        eventId           = $evId
+        ticketTierId      = $trId
     } | ConvertTo-Json)).data
 
 if ($dupTicket.id -ne $ticket.id) { throw "Idempotency failed: created duplicate ticket!" }
