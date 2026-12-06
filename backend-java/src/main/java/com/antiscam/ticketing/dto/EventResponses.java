@@ -4,6 +4,7 @@ import com.antiscam.ticketing.entity.EventStatus;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import com.fasterxml.jackson.databind.JsonNode;
 
 public class EventResponses {
 
@@ -54,8 +55,33 @@ public class EventResponses {
         private Long totalTicketsSold;
         private Long checkedInCount;
         private Long disputeCount;
+        private Long goingCount;
+        private Long pendingCount;
+        private Boolean requiresApproval;
+        private Integer coverIndex;
+        private String coverTemplate;
+        private String category;
+        private JsonNode registrationQuestions;
+        private String hostTagline;
 
         public EventDetailResponse() {}
+
+        public Long getGoingCount() { return goingCount; }
+        public void setGoingCount(Long goingCount) { this.goingCount = goingCount; }
+        public Long getPendingCount() { return pendingCount; }
+        public void setPendingCount(Long pendingCount) { this.pendingCount = pendingCount; }
+        public Boolean getRequiresApproval() { return requiresApproval; }
+        public void setRequiresApproval(Boolean requiresApproval) { this.requiresApproval = requiresApproval; }
+        public Integer getCoverIndex() { return coverIndex; }
+        public void setCoverIndex(Integer coverIndex) { this.coverIndex = coverIndex; }
+        public String getCoverTemplate() { return coverTemplate; }
+        public void setCoverTemplate(String coverTemplate) { this.coverTemplate = coverTemplate; }
+        public String getCategory() { return category; }
+        public void setCategory(String category) { this.category = category; }
+        public JsonNode getRegistrationQuestions() { return registrationQuestions; }
+        public void setRegistrationQuestions(JsonNode registrationQuestions) { this.registrationQuestions = registrationQuestions; }
+        public String getHostTagline() { return hostTagline; }
+        public void setHostTagline(String hostTagline) { this.hostTagline = hostTagline; }
 
         public Long getId() { return id; }
         public void setId(Long id) { this.id = id; }

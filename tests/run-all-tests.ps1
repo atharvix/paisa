@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $env:Path += ";C:\Program Files\PostgreSQL\16\bin"
 $env:PGPASSWORD = "postgres"
 
@@ -16,6 +17,7 @@ Write-Host "[PRE-FLIGHT] Java (8080) and Python (8000) services are UP." -Foregr
 & "$PSScriptRoot\test_e2e_happy_path.ps1"
 & "$PSScriptRoot\test_adversarial_fraud.ps1"
 & "$PSScriptRoot\test_security_rbac.ps1"
+& "$PSScriptRoot\test_kaigi_features.ps1"
 
 Write-Host "`n[SQL AUDIT] Running Double-Entry Ledger and Capacity Invariants..." -ForegroundColor Cyan
 psql -U postgres -d antiscam_ticketing -f "$PSScriptRoot\audit_ledger_invariants.sql"

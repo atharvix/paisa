@@ -327,7 +327,7 @@ All test accounts share the default password: **`Password123!`**
 | :--- | :--- | :--- | :--- |
 | **Platform Admin** | `admin@antiscam.io` | `Password123!` | `/admin` (KYC & Event Approvals), `/admin/disputes` (Photo evidence inspection, force-freeze/release overrides), `/admin/settings` (Live dynamic config), `/admin/ledger` (Audit ledger) |
 | **Verified Host** | `host.verified@techfest.in` | `Password123!` | `/host/events` (Studio & countdown timer), `/host/kyc` (PAN/Bank linked account), `/host/create-event` (Markdown editor + venue pinpicker), Self-service cancellation |
-| **Attendee 1** | `attendee1@gmail.com` | `Password123!` | `/wallet` (QR ticket passes), `/checkin/{id}` (GPS venue check-in), `/report/{id}` (Camera EXIF fraud reporting) |
+| **Attendee 1** | `attendee1@gmail.com` | `Password123!` | `/` (upcoming / past timeline + ticket sheet with QR, wallet and calendar), `/discover`, `/notifications`, `/profile`, `/hosts/{id}`, `/checkin/{id}` (GPS venue check-in), `/report/{id}` (Camera EXIF fraud reporting) |
 | **Attendee 2** | `attendee2@gmail.com` | `Password123!` | Second verified buyer for crowd-consensus dispute testing |
 | **Attendee 3** | `attendee3@gmail.com` | `Password123!` | Third verified buyer triggering the automated crowd fraud freeze |
 
@@ -342,6 +342,23 @@ All test accounts share the default password: **`Password123!`**
 6. **Physical Verification**:
    - **Legitimate Event**: Attendee checks in within $300\text{m}$ of venue coordinates (`POST /api/geo/check-in`). Payout releases automatically $12\text{ hours}$ post-event.
    - **Fraudulent / Empty Venue**: Attendees capture camera photos (`POST /api/geo/report-venue`). Once $\ge 3$ verified attendees report fraud ($\ge 25\%$ dispute ratio), the event is automatically locked to `FROZEN_DISPUTE` and refunds are batched.
+
+### Kaigi Experience: RSVP, Wallet, Calendar, Notifications & Host Pages
+
+The frontend follows the Kaigi design system (white / `#F4F5F6` surfaces, `#131517` ink, Inter + Instrument Serif + Bricolage Grotesque + Space Mono, pastel geometric posters, a frosted bottom tab bar and slide-over sheets). The escrow, QR, GPS check-in and EXIF dispute flows live inside the event page and the ticket sheet.
+
+| Feature | How it works | Key endpoints |
+| :--- | :--- | :--- |
+| **RSVP** | Free tiers are an instant RSVP (`GOING`). Events with *Require approval* create `PENDING_APPROVAL` tickets that the host approves (`GOING`) or declines (`DECLINED`); no seat is taken until approval. Paid tiers use Razorpay checkout into escrow (`PAID_HELD_IN_ESCROW`). The registration sheet collects name, email, the host's custom questions (short/long text, single/multi choice, checkbox, terms, LinkedIn/GitHub/X/Instagram/website/phone/company/title) and a "show me on the guest list" toggle. | `POST /api/events/{id}/register`, `GET /api/events/{id}/my-registration`, `GET /api/events/{id}/guests`, `GET /api/host/events/{id}/registrations`, `POST /api/host/registrations/{ticketId}/approve\|decline` |
+| **Wallet passes** | *Add to Wallet* calls the Apple endpoint. With `APPLE_*` certificates configured it returns a signed `.pkpass` (manifest SHA-1 + detached CMS signature, QR barcode, venue location). Otherwise it returns JSON `{configured:false, reason, pass, icsUrl, googleCalendarUrl}` (or `.ics` with `?fallback=ics`) and the UI saves a calendar file instead. Google Wallet returns a signed save URL when `GOOGLE_WALLET_*` is set. | `GET /api/tickets/{id}/apple-wallet`, `GET /api/tickets/{id}/google-wallet` |
+| **Calendar** | Google Calendar `TEMPLATE` links and RFC 5545 `.ics` downloads on the event page and the ticket. | `GET /api/events/{id}/calendar.ics`, `GET /api/events/{id}/google-calendar`, `GET /api/tickets/{id}/calendar.ics`, `GET /api/tickets/{id}/google-calendar` |
+| **Email** | HTML confirmation emails (RSVP, approval, purchase, announcements, new events) go through the `email_outbox` table. Python drains it every 30s via SMTP, or marks rows `SIMULATED` when `SMTP_HOST` is empty. APScheduler sends 24h and 1h reminders and sets `tickets.reminder_24h_sent` / `reminder_1h_sent`, honouring each user's preferences. | `POST /api/notify/flush-outbox`, `POST /api/notify/run-reminders` (Python, `X-Internal-Token`) |
+| **In-app notifications** | `notifications` table, unread badge on the tab bar (polled every 30s), Notifications tab, and per-category plus per-channel preferences on Profile. | `GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/read-all`, `PATCH /api/notifications/{id}/read`, `GET\|PUT /api/notifications/preferences` |
+| **Host pages** | `/hosts/:hostId` shows avatar, tagline, bio, follower count, Follow / Following, updates, upcoming and past events. Followers are notified in-app and by email when an event by the host is verified live, and when the host posts an announcement. | `GET /api/hosts`, `GET /api/hosts/{id}`, `GET /api/hosts/following`, `POST\|DELETE /api/hosts/{id}/follow`, `PUT /api/host/profile`, `POST /api/host/announcements` |
+
+New `.env` keys (safe placeholders are in `.env.example`): `FRONTEND_URL`, `INTERNAL_SERVICE_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `EMAIL_OUTBOX_INTERVAL_SECONDS`, `REMINDER_INTERVAL_SECONDS`, `APPLE_PASS_TYPE_ID`, `APPLE_TEAM_ID`, `APPLE_CERT_PATH`, `APPLE_CERT_PASSWORD`, `APPLE_WWDR_CERT_PATH`, `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_KEY_PATH`. Leave SMTP and the wallet keys empty for local development; everything falls back gracefully.
+
+To enable signed Apple Wallet passes, export your Pass Type ID certificate as a `.p12` and set `APPLE_CERT_PATH` / `APPLE_CERT_PASSWORD`. Download Apple's WWDR G4 intermediate (`.cer`/`.pem`) to `APPLE_WWDR_CERT_PATH`, and set `APPLE_PASS_TYPE_ID` and `APPLE_TEAM_ID` to match the certificate.
 
 ---
 

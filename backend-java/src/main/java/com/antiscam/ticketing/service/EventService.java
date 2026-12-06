@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -24,17 +25,24 @@ public class EventService {
     private final TicketRepository ticketRepository;
     private final VenueDisputeRepository disputeRepository;
     private final SystemSettingsCache settingsCache;
+    private final RegistrationQuestions registrationQuestions;
+
+    /** designPoster templates from the Kaigi prototype. */
+    public static final Set<String> COVER_TEMPLATES = Set.of(
+            "sticker", "billboard", "editorial", "terminal", "sunrise", "blueprint", "pop", "fresh", "gold", "night");
 
     public EventService(EventRepository eventRepository,
                         HostProfileRepository hostProfileRepository,
                         TicketRepository ticketRepository,
                         VenueDisputeRepository disputeRepository,
-                        SystemSettingsCache settingsCache) {
+                        SystemSettingsCache settingsCache,
+                        RegistrationQuestions registrationQuestions) {
         this.eventRepository = eventRepository;
         this.hostProfileRepository = hostProfileRepository;
         this.ticketRepository = ticketRepository;
         this.disputeRepository = disputeRepository;
         this.settingsCache = settingsCache;
+        this.registrationQuestions = registrationQuestions;
     }
 
     @Transactional
@@ -66,6 +74,25 @@ public class EventService {
         event.setEscrowReleaseTime(escrowReleaseTime);
         event.setStatus(EventStatus.PENDING_VERIFICATION);
         event.setVenueBookingProofUrl(request.getVenueBookingProofUrl());
+
+        boolean hasFreeTier = request.getTicketTiers().stream().anyMatch(t -> t.getPrice().signum() == 0);
+        if (Boolean.TRUE.equals(request.getRequiresApproval()) && !hasFreeTier) {
+            throw new IllegalArgumentException("Host approval applies to free RSVP tiers. Add a free tier or turn approval off (paid tiers are gated by escrow checkout).");
+        }
+        event.setRequiresApproval(Boolean.TRUE.equals(request.getRequiresApproval()));
+        int cover = request.getCoverIndex() != null ? request.getCoverIndex() : Math.floorMod(request.getTitle().hashCode(), 8);
+        if (cover < 0 || cover > 7) throw new IllegalArgumentException("coverIndex must be between 0 and 7");
+        event.setCoverIndex((short) cover);
+        if (request.getCoverTemplate() != null && !request.getCoverTemplate().isBlank()) {
+            String tpl = request.getCoverTemplate().trim().toLowerCase();
+            if (!COVER_TEMPLATES.contains(tpl)) throw new IllegalArgumentException("Unknown cover template: " + tpl);
+            event.setCoverTemplate(tpl);
+        }
+        if (request.getCategory() != null && !request.getCategory().isBlank()) {
+            String cat = request.getCategory().trim();
+            event.setCategory(cat.length() > 40 ? cat.substring(0, 40) : cat);
+        }
+        event.setRegistrationQuestions(registrationQuestions.normalizeQuestions(request.getRegistrationQuestions()));
 
         List<TicketTier> tiers = new ArrayList<>();
         for (EventRequests.TicketTierRequest tierReq : request.getTicketTiers()) {
@@ -131,7 +158,15 @@ public class EventService {
         resp.setHostName(event.getHost().getFullName());
 
         hostProfileRepository.findByUserId(event.getHost().getId())
-                .ifPresent(p -> resp.setHostBusinessName(p.getBusinessName()));
+                .ifPresent(p -> {
+                    resp.setHostBusinessName(p.getBusinessName());
+                    resp.setHostTagline(p.getTagline());
+                });
+        resp.setRequiresApproval(Boolean.TRUE.equals(event.getRequiresApproval()));
+        resp.setCoverIndex(event.getCoverIndex() == null ? 0 : event.getCoverIndex().intValue());
+        resp.setCoverTemplate(event.getCoverTemplate());
+        resp.setCategory(event.getCategory());
+        resp.setRegistrationQuestions(registrationQuestions.parse(event.getRegistrationQuestions()));
 
         resp.setTitle(event.getTitle());
         resp.setDescriptionMarkdown(event.getDescriptionMarkdown());
@@ -158,7 +193,11 @@ public class EventService {
         }).collect(Collectors.toList());
         resp.setTicketTiers(tierDTOs);
 
-        long sold = ticketRepository.countByEventId(event.getId());
+        // Pending / declined RSVP requests are not sold seats.
+        long sold = ticketRepository.countByEventIdAndStatusNotIn(event.getId(),
+                List.of(TicketStatus.PENDING_APPROVAL, TicketStatus.DECLINED));
+        resp.setGoingCount(ticketRepository.countByEventIdAndStatusIn(event.getId(), TicketStatus.ISSUED));
+        resp.setPendingCount(ticketRepository.countByEventIdAndStatus(event.getId(), TicketStatus.PENDING_APPROVAL));
         long checkedIn = ticketRepository.countByEventIdAndStatus(event.getId(), TicketStatus.CHECKED_IN);
         long disputes = disputeRepository.countByEventId(event.getId());
 

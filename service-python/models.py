@@ -33,6 +33,10 @@ class Event(Base):
     escrow_release_time = Column(DateTime(timezone=True), nullable=False)
     status = Column(String(50), nullable=False, default="DRAFT")
     venue_booking_proof_url = Column(Text, nullable=False)
+    requires_approval = Column(Boolean, nullable=False, default=False)
+    cover_index = Column(Integer)
+    cover_template = Column(String(40))
+    category = Column(String(40))
 
     tickets = relationship("Ticket", back_populates="event")
     escrow_transfer = relationship("EscrowTransfer", back_populates="event", uselist=False)
@@ -53,6 +57,11 @@ class Ticket(Base):
     checked_in_at = Column(DateTime(timezone=True))
     check_in_latitude = Column(Numeric(10, 7))
     check_in_longitude = Column(Numeric(10, 7))
+    attendee_name = Column(String(255))
+    attendee_email = Column(String(255))
+    show_profile = Column(Boolean, nullable=False, default=True)
+    reminder_24h_sent = Column(Boolean, nullable=False, default=False)
+    reminder_1h_sent = Column(Boolean, nullable=False, default=False)
 
     event = relationship("Event", back_populates="tickets")
     user = relationship("User")
@@ -120,3 +129,51 @@ class SystemSetting(Base):
     description = Column(Text)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_by = Column(String(100), default="SYSTEM")
+
+
+# --- Kaigi features: notifications, preferences, email outbox ---------------------------------
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(BigInteger, ForeignKey("users.id"), nullable=False)
+    type = Column(String(50), nullable=False)
+    title = Column(String(255), nullable=False)
+    body = Column(Text, nullable=False)
+    event_id = Column(BigInteger, ForeignKey("events.id"))
+    ticket_id = Column(BigInteger, ForeignKey("tickets.id"))
+    actor_user_id = Column(BigInteger, ForeignKey("users.id"))
+    is_read = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class UserNotificationPrefs(Base):
+    __tablename__ = "user_notification_prefs"
+    user_id = Column(BigInteger, ForeignKey("users.id"), primary_key=True)
+    reminders_enabled = Column(Boolean, nullable=False, default=True)
+    host_updates_enabled = Column(Boolean, nullable=False, default=True)
+    new_events_enabled = Column(Boolean, nullable=False, default=True)
+    approvals_enabled = Column(Boolean, nullable=False, default=True)
+    escrow_updates_enabled = Column(Boolean, nullable=False, default=True)
+    email_enabled = Column(Boolean, nullable=False, default=True)
+    in_app_enabled = Column(Boolean, nullable=False, default=True)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class EmailOutbox(Base):
+    __tablename__ = "email_outbox"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(BigInteger, ForeignKey("users.id"))
+    to_email = Column(String(255), nullable=False)
+    subject = Column(String(255), nullable=False)
+    html_body = Column(Text, nullable=False)
+    text_body = Column(Text)
+    kind = Column(String(50), nullable=False)
+    event_id = Column(BigInteger, ForeignKey("events.id"))
+    ticket_id = Column(BigInteger, ForeignKey("tickets.id"))
+    dedupe_key = Column(String(160), unique=True)
+    status = Column(String(20), nullable=False, default="PENDING")
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sent_at = Column(DateTime(timezone=True))

@@ -20,14 +20,14 @@ SET setting_value = EXCLUDED.setting_value,
     updated_at = CURRENT_TIMESTAMP;
 
 -- Seed default users with BCrypt-hashed password: Password123!
--- Hash for 'Password123!': $2a$10$wOq2M0gWw7kEhyX0fC00z.eG6x5C71fK6E/w5u70gVvQkRlhMhH82
+-- Hash for 'Password123!': $2a$10$Wkm1qFka/ikkWNPwFadzLuM/P29kPEdCHC.jY5bX5Ou587DsIIBe6
 INSERT INTO users (email, password_hash, full_name, phone, role, is_active)
 VALUES
-    ('admin@antiscam.io', '$2a$10$wOq2M0gWw7kEhyX0fC00z.eG6x5C71fK6E/w5u70gVvQkRlhMhH82', 'Chief Compliance Officer', '+919999900001', 'ROLE_ADMIN', true),
-    ('host.verified@techfest.in', '$2a$10$wOq2M0gWw7kEhyX0fC00z.eG6x5C71fK6E/w5u70gVvQkRlhMhH82', 'Rajesh Sharma (TechFest Org)', '+919876543210', 'ROLE_HOST', true),
-    ('attendee1@gmail.com', '$2a$10$wOq2M0gWw7kEhyX0fC00z.eG6x5C71fK6E/w5u70gVvQkRlhMhH82', 'Aarav Mehta', '+919123456780', 'ROLE_ATTENDEE', true),
-    ('attendee2@gmail.com', '$2a$10$wOq2M0gWw7kEhyX0fC00z.eG6x5C71fK6E/w5u70gVvQkRlhMhH82', 'Priya Nair', '+919123456781', 'ROLE_ATTENDEE', true),
-    ('attendee3@gmail.com', '$2a$10$wOq2M0gWw7kEhyX0fC00z.eG6x5C71fK6E/w5u70gVvQkRlhMhH82', 'Vikram Malhotra', '+919123456782', 'ROLE_ATTENDEE', true)
+    ('admin@antiscam.io', '$2a$10$Wkm1qFka/ikkWNPwFadzLuM/P29kPEdCHC.jY5bX5Ou587DsIIBe6', 'Chief Compliance Officer', '+919999900001', 'ROLE_ADMIN', true),
+    ('host.verified@techfest.in', '$2a$10$Wkm1qFka/ikkWNPwFadzLuM/P29kPEdCHC.jY5bX5Ou587DsIIBe6', 'Rajesh Sharma (TechFest Org)', '+919876543210', 'ROLE_HOST', true),
+    ('attendee1@gmail.com', '$2a$10$Wkm1qFka/ikkWNPwFadzLuM/P29kPEdCHC.jY5bX5Ou587DsIIBe6', 'Aarav Mehta', '+919123456780', 'ROLE_ATTENDEE', true),
+    ('attendee2@gmail.com', '$2a$10$Wkm1qFka/ikkWNPwFadzLuM/P29kPEdCHC.jY5bX5Ou587DsIIBe6', 'Priya Nair', '+919123456781', 'ROLE_ATTENDEE', true),
+    ('attendee3@gmail.com', '$2a$10$Wkm1qFka/ikkWNPwFadzLuM/P29kPEdCHC.jY5bX5Ou587DsIIBe6', 'Vikram Malhotra', '+919123456782', 'ROLE_ATTENDEE', true)
 ON CONFLICT (email) DO NOTHING;
 
 -- Seed Host Profile for verified host
@@ -46,7 +46,7 @@ FROM users u
 WHERE u.email = 'host.verified@techfest.in'
 ON CONFLICT (user_id) DO NOTHING;
 
--- Seed sample Event
+-- Seed sample Event (idempotent)
 INSERT INTO events (host_id, title, description_markdown, venue_name, venue_address, venue_latitude, venue_longitude, start_time, end_time, escrow_release_time, status, venue_booking_proof_url)
 SELECT
     u.id,
@@ -63,9 +63,9 @@ SELECT
     'https://storage.antiscam.io/venues/nimhans_booking_confirmation_2026.pdf'
 FROM users u
 WHERE u.email = 'host.verified@techfest.in'
-ON CONFLICT DO NOTHING;
+  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.title = 'Bengaluru AI & Distributed Systems Summit 2026');
 
--- Seed ticket tiers for this event
+-- Seed ticket tiers for this event (idempotent)
 INSERT INTO ticket_tiers (event_id, name, price, total_capacity, reserved_count, sold_count)
 SELECT
     e.id,
@@ -76,7 +76,7 @@ SELECT
     15
 FROM events e
 WHERE e.title = 'Bengaluru AI & Distributed Systems Summit 2026'
-ON CONFLICT DO NOTHING;
+  AND NOT EXISTS (SELECT 1 FROM ticket_tiers t WHERE t.event_id = e.id AND t.name = 'Early Bird Pass');
 
 INSERT INTO ticket_tiers (event_id, name, price, total_capacity, reserved_count, sold_count)
 SELECT
@@ -88,7 +88,7 @@ SELECT
     0
 FROM events e
 WHERE e.title = 'Bengaluru AI & Distributed Systems Summit 2026'
-ON CONFLICT DO NOTHING;
+  AND NOT EXISTS (SELECT 1 FROM ticket_tiers t WHERE t.event_id = e.id AND t.name = 'General Admission');
 
 INSERT INTO ticket_tiers (event_id, name, price, total_capacity, reserved_count, sold_count)
 SELECT
@@ -100,4 +100,4 @@ SELECT
     0
 FROM events e
 WHERE e.title = 'Bengaluru AI & Distributed Systems Summit 2026'
-ON CONFLICT DO NOTHING;
+  AND NOT EXISTS (SELECT 1 FROM ticket_tiers t WHERE t.event_id = e.id AND t.name = 'VIP Architect Access');

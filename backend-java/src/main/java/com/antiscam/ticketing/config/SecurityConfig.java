@@ -39,6 +39,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/events").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/events/*").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/events/*/calendar.ics", "/api/events/*/google-calendar",
+                                "/api/events/*/guests").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/hosts", "/api/hosts/*").permitAll()
                         .requestMatchers("/api/webhooks/**").permitAll()
                         // Host protected endpoints
                         .requestMatchers("/api/host/**").hasAnyAuthority("ROLE_HOST", "ROLE_ADMIN")

@@ -1,245 +1,97 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ShieldCheck, Clock, XCircle, Building2, CreditCard } from 'lucide-react';
 import { api } from '../services/api';
-import { HostProfile } from '../types';
-import { ShieldCheck, Building2, CreditCard, CheckCircle2, AlertCircle } from 'lucide-react';
+import type { HostProfile } from '../types';
+import { StudioLayout } from '../components/Studio';
+import { Alert, Spinner, useToast } from '../components/ui';
+
+const ENTITY_TYPES = [
+  { v: 'INDIVIDUAL', l: 'Individual' },
+  { v: 'PROPRIETORSHIP', l: 'Proprietorship' },
+  { v: 'PARTNERSHIP', l: 'Partnership' },
+  { v: 'PRIVATE_LIMITED', l: 'Private limited' },
+  { v: 'PUBLIC_LIMITED', l: 'Public limited' }
+];
 
 export const HostKycPage: React.FC = () => {
+  const toast = useToast();
   const [profile, setProfile] = useState<HostProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [panNumber, setPanNumber] = useState('');
-  const [bankAccountNumber, setBankAccountNumber] = useState('');
-  const [bankIfsc, setBankIfsc] = useState('');
-  const [businessName, setBusinessName] = useState('');
-  const [businessEntityType, setBusinessEntityType] = useState('INDIVIDUAL');
-  const [kycDocumentUrl, setKycDocumentUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  const navigate = useNavigate();
+  const [f, setF] = useState({ panNumber: '', bankAccountNumber: '', bankIfsc: '', businessName: '', businessEntityType: 'INDIVIDUAL', kycDocumentUrl: '' });
 
   useEffect(() => {
-    api.getMyKyc()
-      .then(res => {
-        if (res.success && res.data) {
-          setProfile(res.data);
-          setPanNumber(res.data.panNumber || '');
-          setBankAccountNumber(res.data.bankAccountNumber || '');
-          setBankIfsc(res.data.bankIfsc || '');
-          setBusinessName(res.data.businessName || '');
-          setBusinessEntityType(res.data.businessEntityType || 'INDIVIDUAL');
-          setKycDocumentUrl(res.data.kycDocumentUrl || '');
-        }
-      })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+    api.getMyKyc().then((r) => {
+      if (r.success && r.data) {
+        const d = r.data;
+        setProfile(d);
+        setF({ panNumber: d.panNumber || '', bankAccountNumber: d.bankAccountNumber || '', bankIfsc: d.bankIfsc || '', businessName: d.businessName || '',
+               businessEntityType: d.businessEntityType || 'INDIVIDUAL', kycDocumentUrl: d.kycDocumentUrl || '' });
+      }
+    }).finally(() => setLoading(false));
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
-    setSuccessMsg(null);
-
-    try {
-      const res = await api.submitKyc({
-        panNumber,
-        bankAccountNumber,
-        bankIfsc,
-        businessName,
-        businessEntityType,
-        kycDocumentUrl
-      });
-
-      if (res.success && res.data) {
-        setProfile(res.data);
-        setSuccessMsg('KYC information submitted. Razorpay Route linked account generated.');
-      } else {
-        setError(res.message || 'KYC submission failed');
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error connecting to KYC service');
-    } finally {
-      setSubmitting(false);
-    }
+    const r = await api.submitKyc(f);
+    setSubmitting(false);
+    if (r.success && r.data) { setProfile(r.data as HostProfile); toast('KYC submitted. Your payout account is linked'); }
+    else setError(r.message || 'KYC submission failed');
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-[70vh] flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-gold-500 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const status = profile?.kycStatus;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-10 space-y-8">
-      <div>
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gold-500/10 border border-gold-500/40 text-gold-300 text-xs font-semibold mb-2">
-          <ShieldCheck className="w-4 h-4 text-gold-400" />
-          Gateway Linked Account Protocol
-        </div>
-        <h1 className="font-editorial text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-          Host KYC &amp; Escrow Account Onboarding
-        </h1>
-        <p className="text-sm text-slate-400 mt-1 leading-relaxed">
-          To comply with anti-money laundering (AML) and anti-scam regulations, event organizers must register their verified PAN and bank account. A Razorpay Route Linked Account (`acc_xxx`) will be attached to receive split payouts upon 12h post-event clearance.
-        </p>
-      </div>
-
-      {/* Current Status Card */}
-      {profile && (
-        <div className="editorial-card p-5 flex items-center justify-between gap-4">
-          <div>
-            <span className="text-[11px] font-mono text-slate-400 uppercase block">Current KYC Status</span>
-            <span className={`text-base font-bold font-mono ${
-              profile.kycStatus === 'VERIFIED'
-                ? 'text-emerald-400'
-                : profile.kycStatus === 'REJECTED'
-                ? 'text-rose-400'
-                : 'text-amber-400'
-            }`}>
-              {profile.kycStatus}
-            </span>
-            {profile.rejectionReason && (
-              <p className="text-xs text-rose-300 mt-1">Reason: {profile.rejectionReason}</p>
-            )}
-          </div>
-
-          {profile.razorpayAccountId && (
-            <div className="text-right font-mono text-xs">
-              <span className="text-[11px] text-slate-400 uppercase block">Linked Vendor ID</span>
-              <span className="text-gold-300 font-bold">{profile.razorpayAccountId}</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {error && (
-        <div className="p-3.5 rounded-lg bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {successMsg && (
-        <div className="p-3.5 rounded-lg bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{successMsg}</span>
-        </div>
-      )}
-
-      {/* Form */}
-      <form onSubmit={handleSubmit} className="editorial-card p-6 sm:p-8 space-y-6">
-        <h2 className="font-editorial text-xl font-bold text-white border-b border-[#222E40] pb-3">
-          Entity &amp; Settlement Details
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Business / Organizer Name
-            </label>
-            <input
-              type="text"
-              required
-              value={businessName}
-              onChange={e => setBusinessName(e.target.value)}
-              placeholder="e.g. Apex Tech Events LLP"
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Entity Type
-            </label>
-            <select
-              value={businessEntityType}
-              onChange={e => setBusinessEntityType(e.target.value)}
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500 font-mono text-xs"
-            >
-              <option value="INDIVIDUAL">INDIVIDUAL</option>
-              <option value="PROPRIETORSHIP">PROPRIETORSHIP</option>
-              <option value="PARTNERSHIP">PARTNERSHIP</option>
-              <option value="PRIVATE_LIMITED">PRIVATE LIMITED</option>
-              <option value="PUBLIC_LIMITED">PUBLIC LIMITED</option>
+    <StudioLayout kind="host" title="KYC & payouts" subtitle="Hosts verify PAN and bank details before selling tickets. Escrowed payouts go to this linked account 12 hours after each event.">
+      {loading ? <Spinner /> : (
+        <div className="grid gap-6 lg:grid-cols-[1fr_320px] pb-10">
+          <form onSubmit={submit} className="card p-5 min-w-0">
+            <span className="t-h flex items-center gap-2"><Building2 size={18} />Business</span>
+            <label className="lbl" htmlFor="kyc-bn">Business or display name</label>
+            <input id="kyc-bn" className="input" required value={f.businessName} onChange={set('businessName')} />
+            <label className="lbl" htmlFor="kyc-et">Entity type</label>
+            <select id="kyc-et" className="input" value={f.businessEntityType} onChange={set('businessEntityType')}>
+              {ENTITY_TYPES.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}
             </select>
-          </div>
+            <label className="lbl" htmlFor="kyc-pan">PAN</label>
+            <input id="kyc-pan" className="input t-mono" required maxLength={10} value={f.panNumber}
+                   onChange={(e) => setF({ ...f, panNumber: e.target.value.toUpperCase() })} placeholder="ABCDE1234F" />
+
+            <span className="t-h flex items-center gap-2 mt-6"><CreditCard size={18} />Payout account</span>
+            <label className="lbl" htmlFor="kyc-acc">Bank account number</label>
+            <input id="kyc-acc" className="input t-mono" required inputMode="numeric" value={f.bankAccountNumber} onChange={set('bankAccountNumber')} />
+            <label className="lbl" htmlFor="kyc-ifsc">IFSC</label>
+            <input id="kyc-ifsc" className="input t-mono" required maxLength={11} value={f.bankIfsc} onChange={(e) => setF({ ...f, bankIfsc: e.target.value.toUpperCase() })} placeholder="HDFC0001234" />
+            <label className="lbl" htmlFor="kyc-doc">KYC document URL</label>
+            <input id="kyc-doc" className="input" type="url" required value={f.kycDocumentUrl} onChange={set('kycDocumentUrl')} placeholder="https://…" />
+            {error && <Alert className="mt-4">{error}</Alert>}
+            <button type="submit" className="btn dark tap mt-6" disabled={submitting}>{submitting && <span className="mini-spin" />}{profile ? 'Update KYC' : 'Submit KYC'}</button>
+          </form>
+
+          <aside className="flex flex-col gap-4 self-start">
+            <div className="card p-5">
+              <span className="t-sm muted">Status</span>
+              {!profile ? (
+                <p className="t-h mt-1">Not submitted</p>
+              ) : (
+                <div className="flex items-center gap-2 mt-1">
+                  {status === 'VERIFIED' ? <ShieldCheck size={20} color="#157A3B" /> : status === 'REJECTED' ? <XCircle size={20} color="#B42318" /> : <Clock size={20} color="#9A5B00" />}
+                  <span className="t-h">{status === 'VERIFIED' ? 'Verified' : status === 'REJECTED' ? 'Rejected' : 'Under review'}</span>
+                </div>
+              )}
+              {profile?.rejectionReason && status === 'REJECTED' && <Alert className="mt-3">{profile.rejectionReason}</Alert>}
+              {profile?.razorpayAccountId && <div className="kv mt-3"><dt>Linked account</dt><dd className="t-mono" style={{ fontSize: 13 }}>{profile.razorpayAccountId}</dd></div>}
+              {status === 'VERIFIED' && <Link to="/host/create-event" className="btn dark sm tap mt-4" style={{ width: '100%' }}>Create an event</Link>}
+            </div>
+            <p className="t-xs muted">Your details are only visible to compliance reviewers and are used to set up split payouts through Razorpay Route.</p>
+          </aside>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              PAN Number
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={10}
-              value={panNumber}
-              onChange={e => setPanNumber(e.target.value.toUpperCase())}
-              placeholder="ABCDE1234F"
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white uppercase font-mono focus:outline-none focus:border-gold-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Bank Account Number
-            </label>
-            <input
-              type="text"
-              required
-              value={bankAccountNumber}
-              onChange={e => setBankAccountNumber(e.target.value)}
-              placeholder="9182736455019"
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-gold-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Bank IFSC Code
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={11}
-              value={bankIfsc}
-              onChange={e => setBankIfsc(e.target.value.toUpperCase())}
-              placeholder="HDFC0000128"
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white uppercase font-mono focus:outline-none focus:border-gold-500"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-            KYC Document Verification URL (PDF or Image)
-          </label>
-          <input
-            type="url"
-            required
-            value={kycDocumentUrl}
-            onChange={e => setKycDocumentUrl(e.target.value)}
-            placeholder="https://storage.antiscam.io/kyc/pan_certificate.pdf"
-            className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-          />
-          <p className="text-[11px] text-slate-500 mt-1 font-mono">
-            * Provide link to scanned PAN card, Certificate of Incorporation, or canceled bank cheque.
-          </p>
-        </div>
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full py-3 rounded-xl bg-burgundy-700 hover:bg-burgundy-600 border border-gold-500/50 text-gold-200 text-sm font-bold shadow-xl transition-all disabled:opacity-50"
-        >
-          {submitting ? 'Connecting with Payment Gateway...' : 'Submit KYC & Generate Linked Account'}
-        </button>
-      </form>
-    </div>
+      )}
+    </StudioLayout>
   );
 };

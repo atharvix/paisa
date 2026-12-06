@@ -1,6 +1,8 @@
 package com.antiscam.ticketing.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -52,6 +54,23 @@ public class Event {
     @Column(name = "venue_booking_proof_url", nullable = false, columnDefinition = "TEXT")
     private String venueBookingProofUrl;
 
+    @Column(name = "requires_approval", nullable = false)
+    private Boolean requiresApproval = false;
+
+    @Column(name = "cover_index", nullable = false)
+    private Short coverIndex = 0;
+
+    @Column(name = "cover_template", length = 40)
+    private String coverTemplate;
+
+    @Column(length = 40)
+    private String category;
+
+    /** JSON array of {id, type, label, required, options[]} custom host questions. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "registration_questions", nullable = false, columnDefinition = "jsonb")
+    private String registrationQuestions = "[]";
+
     @OneToMany(mappedBy = "event", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<TicketTier> ticketTiers = new ArrayList<>();
 
@@ -94,6 +113,16 @@ public class Event {
     public void setStatus(EventStatus status) { this.status = status; }
     public String getVenueBookingProofUrl() { return venueBookingProofUrl; }
     public void setVenueBookingProofUrl(String venueBookingProofUrl) { this.venueBookingProofUrl = venueBookingProofUrl; }
+    public Boolean getRequiresApproval() { return requiresApproval; }
+    public void setRequiresApproval(Boolean requiresApproval) { this.requiresApproval = requiresApproval; }
+    public Short getCoverIndex() { return coverIndex; }
+    public void setCoverIndex(Short coverIndex) { this.coverIndex = coverIndex; }
+    public String getCoverTemplate() { return coverTemplate; }
+    public void setCoverTemplate(String coverTemplate) { this.coverTemplate = coverTemplate; }
+    public String getCategory() { return category; }
+    public void setCategory(String category) { this.category = category; }
+    public String getRegistrationQuestions() { return registrationQuestions; }
+    public void setRegistrationQuestions(String registrationQuestions) { this.registrationQuestions = registrationQuestions; }
     public List<TicketTier> getTicketTiers() { return ticketTiers; }
     public void setTicketTiers(List<TicketTier> ticketTiers) { this.ticketTiers = ticketTiers; }
     public OffsetDateTime getCreatedAt() { return createdAt; }

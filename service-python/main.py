@@ -7,6 +7,7 @@ import os
 
 from config import settings
 from api_routes import router as geo_router
+from notify_routes import router as notify_router
 from escrow_scheduler import init_scheduler
 
 logging.basicConfig(
@@ -50,13 +51,15 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # Include routes
 app.include_router(geo_router)
+app.include_router(notify_router)
 
 @app.get("/")
 def root():
     return {
         "service": "Anti-Scam Event Ticketing Python Geo/Fraud & Scheduler Engine",
         "status": "OPERATIONAL",
-        "endpoints": ["/api/geo/health", "/api/geo/check-in", "/api/geo/report-venue"]
+        "endpoints": ["/api/geo/health", "/api/geo/check-in", "/api/geo/report-venue",
+                      "/api/notify/flush-outbox", "/api/notify/run-reminders"]
     }
 
 if __name__ == "__main__":

@@ -185,6 +185,33 @@ In [`RazorpayRouteService.java`](file:///d:/per-por/nikunj_bhaiya/backend-java/s
 
 ---
 
+### 5.1 RSVP, Wallet, Calendar, Notifications & Host Pages
+
+| HTTP Method | Path | Required Role | Description |
+| :--- | :--- | :--- | :--- |
+| **POST** | `/api/events/{eventId}/register` | Authenticated | Free RSVP (`GOING`) or approval request (`PENDING_APPROVAL`). Body: `ticketTierId`, `attendeeName`, `attendeeEmail`, `answers` (map of question id to value), `showProfile`, `idempotencyKey`. Paid tiers are rejected here; they use `/api/bookings/initiate` + `/verify` (which now also accept attendee fields, answers and `ticketTierId`). |
+| **GET** | `/api/events/{eventId}/my-registration` | Authenticated | The caller's ticket for this event, or `null` |
+| **GET** | `/api/events/{eventId}/guests` | Public | Guest list (only guests who opted in). Returns `visible:false` with a reason unless the caller is the host or a confirmed guest |
+| **GET** | `/api/events/{eventId}/calendar.ics` | Public | RFC 5545 calendar file |
+| **GET** | `/api/events/{eventId}/google-calendar` | Public | `{ url }` Google Calendar `TEMPLATE` link |
+| **GET** | `/api/host/events/{eventId}/registrations` | `ROLE_HOST`, `ROLE_ADMIN` | Registrations with answers, pending and going counts |
+| **POST** | `/api/host/registrations/{ticketId}/approve` / `decline` | `ROLE_HOST`, `ROLE_ADMIN` | Approve (takes a seat under a pessimistic lock, emails the ticket) or decline |
+| **PUT** | `/api/host/profile` | `ROLE_HOST`, `ROLE_ADMIN` | Update `tagline`, `bio`, `avatarUrl` (https only) |
+| **POST** | `/api/host/announcements` | `ROLE_HOST`, `ROLE_ADMIN` | Post an update to followers (and the event's ticket holders when `eventId` is given) |
+| **GET** | `/api/hosts`, `/api/hosts/{hostId}`, `/api/hosts/following` | Public / Authenticated | Verified host list, host page (bio, followers, upcoming/past events, announcements), hosts the caller follows |
+| **POST / DELETE** | `/api/hosts/{hostId}/follow` | Authenticated | Follow / unfollow (`host_follows`) |
+| **GET** | `/api/notifications?limit=` | Authenticated | `{ items, unreadCount }` |
+| **GET** | `/api/notifications/unread-count` | Authenticated | `{ unreadCount }` |
+| **PATCH** | `/api/notifications/read-all`, `/api/notifications/{id}/read` | Authenticated | Mark read |
+| **GET / PUT** | `/api/notifications/preferences` | Authenticated | Category toggles (reminders, approvals, host updates, new events, escrow) plus email / in-app channels |
+| **GET** | `/api/tickets/{ticketId}/apple-wallet` | Ticket owner or admin | Signed `application/vnd.apple.pkpass` when Apple certs are configured; otherwise JSON fallback `{configured:false, reason, pass, icsUrl, googleCalendarUrl}`, or `text/calendar` with `?fallback=ics`. `409` for tickets that aren't issued |
+| **GET** | `/api/tickets/{ticketId}/google-wallet` | Ticket owner or admin | `{configured, saveUrl}` (RS256 "savetowallet" JWT) |
+| **GET** | `/api/tickets/{ticketId}/calendar.ics`, `/google-calendar` | Ticket owner or admin | Calendar export with the ticket deep link |
+
+Email is written to `email_outbox` inside the business transaction and handed to the Python service after commit (`POST /api/notify/flush-outbox`, `X-Internal-Token`). Wallet signing lives in `service/WalletPassService.java` (BouncyCastle CMS, SHA-256 with RSA).
+
+---
+
 ## 6. Configuration & HikariCP Connection Pool
 
 Configuration is managed in [`src/main/resources/application.yml`](file:///d:/per-por/nikunj_bhaiya/backend-java/src/main/resources/application.yml):

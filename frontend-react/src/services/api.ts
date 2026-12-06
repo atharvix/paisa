@@ -1,7 +1,13 @@
-import { User, EventDetail, Ticket, EscrowBreakdown, HostProfile, VenueDispute, LedgerEntry, SystemSetting } from '../types';
+import {
+  User, EventDetail, Ticket, EscrowBreakdown, HostProfile, VenueDispute, LedgerEntry, SystemSetting,
+  AppNotification, NotificationPrefs, HostSummary, HostPage, Announcement, GuestList, HostRegistrations,
+  RegistrationPayload
+} from '../types';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080';
+export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080';
 const PYTHON_BASE = import.meta.env.VITE_PYTHON_SERVICE_URL || 'http://localhost:8000';
+
+export interface ApiResult<T> { success: boolean; message?: string; data: T; detail?: string }
 
 function getAuthHeaders(): HeadersInit {
   const token = localStorage.getItem('token');
@@ -11,221 +17,141 @@ function getAuthHeaders(): HeadersInit {
   };
 }
 
+/** JSON request that always resolves to the ApiResponse envelope (errors become success:false). */
+async function req<T = any>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
+  try {
+    const res = await fetch(`${API_BASE}${path}`, { ...init, headers: { ...getAuthHeaders(), ...(init.headers || {}) } });
+    const text = await res.text();
+    let body: any = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+    if (body && typeof body === 'object' && 'success' in body) return body as ApiResult<T>;
+    if (!res.ok) {
+      const msg = res.status === 401 || res.status === 403 ? 'Please sign in to continue.' : `Request failed (${res.status})`;
+      return { success: false, message: body?.message || msg, data: null as T };
+    }
+    return { success: true, data: body as T };
+  } catch (e: any) {
+    return { success: false, message: e?.message || 'Network error. Is the API running?', data: null as T };
+  }
+}
+
+const json = (method: string, body?: unknown): RequestInit =>
+  ({ method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+
+/** Triggers a browser download for an authenticated binary/text response. */
+export async function downloadAuthed(path: string, fallbackName: string): Promise<{ ok: boolean; contentType: string; json?: any }> {
+  const token = localStorage.getItem('token');
+  const res = await fetch(`${API_BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) return { ok: res.ok, contentType, json: await res.json() };
+  if (!res.ok) return { ok: false, contentType };
+  const blob = await res.blob();
+  const cd = res.headers.get('content-disposition') || '';
+  const name = /filename="?([^"]+)"?/.exec(cd)?.[1] || fallbackName;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return { ok: true, contentType };
+}
+
 export const api = {
-  // Auth
-  async register(data: any) {
-    const res = await fetch(`${API_BASE}/api/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    return res.json();
-  },
+  // ---------------------------------------------------------------- auth
+  register: (data: any) => req('/api/auth/register', json('POST', data)),
+  login: (data: any) => req('/api/auth/login', json('POST', data)),
+  getMe: () => req<User>('/api/auth/me'),
 
-  async login(data: any) {
-    const res = await fetch(`${API_BASE}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    return res.json();
-  },
+  // ---------------------------------------------------------------- events
+  getLiveEvents: () => req<EventDetail[]>('/api/events'),
+  getEventById: (id: string | number) => req<EventDetail>(`/api/events/${id}`),
+  createEvent: (data: any) => req<EventDetail>('/api/events', json('POST', data)),
+  getMyHostEvents: () => req<EventDetail[]>('/api/events/host/my-events'),
+  eventIcsUrl: (id: number) => `${API_BASE}/api/events/${id}/calendar.ics`,
 
-  async getMe(): Promise<{ success: boolean; data: User }> {
-    const res = await fetch(`${API_BASE}/api/auth/me`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
+  // ---------------------------------------------------------------- registration (RSVP / approval)
+  register_: (eventId: number, payload: RegistrationPayload) => req<Ticket>(`/api/events/${eventId}/register`, json('POST', payload)),
+  myRegistration: (eventId: number) => req<Ticket | null>(`/api/events/${eventId}/my-registration`),
+  guests: (eventId: number) => req<GuestList>(`/api/events/${eventId}/guests`),
 
-  // Events
-  async getLiveEvents(): Promise<{ success: boolean; data: EventDetail[] }> {
-    const res = await fetch(`${API_BASE}/api/events`);
-    return res.json();
-  },
+  // ---------------------------------------------------------------- paid escrow checkout
+  initiateCheckout: (eventId: number, ticketTierId: number, idempotencyKey: string, extra: Omit<RegistrationPayload, 'ticketTierId' | 'idempotencyKey'> = {}) =>
+    req('/api/bookings/initiate', { ...json('POST', { eventId, ticketTierId, idempotencyKey, ...extra }), headers: { 'X-Idempotency-Key': idempotencyKey } }),
+  verifyPayment: (orderId: string, paymentId: string, signature: string, idempotencyKey: string,
+                  extra: RegistrationPayload & { eventId?: number } = {}) =>
+    req<Ticket>('/api/bookings/verify', {
+      ...json('POST', { razorpayOrderId: orderId, razorpayPaymentId: paymentId, razorpaySignature: signature, idempotencyKey, ...extra }),
+      headers: { 'X-Idempotency-Key': idempotencyKey }
+    }),
+  getMyTickets: () => req<Ticket[]>('/api/bookings/my-tickets'),
+  getTicketById: (id: number) => req<Ticket>(`/api/bookings/ticket/${id}`),
 
-  async getEventById(id: string | number): Promise<{ success: boolean; data: EventDetail }> {
-    const res = await fetch(`${API_BASE}/api/events/${id}`);
-    return res.json();
-  },
+  // ---------------------------------------------------------------- ticket exports
+  appleWallet: (ticketId: number) => downloadAuthed(`/api/tickets/${ticketId}/apple-wallet`, `ticket-${ticketId}.pkpass`),
+  ticketIcs: (ticketId: number) => downloadAuthed(`/api/tickets/${ticketId}/calendar.ics`, `ticket-${ticketId}.ics`),
+  googleWallet: (ticketId: number) => req<{ configured: boolean; saveUrl?: string; googleCalendarUrl?: string }>(`/api/tickets/${ticketId}/google-wallet`),
+  ticketGoogleCalendar: (ticketId: number) => req<{ url: string }>(`/api/tickets/${ticketId}/google-calendar`),
 
-  async createEvent(data: any) {
-    const res = await fetch(`${API_BASE}/api/events`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(data)
-    });
-    return res.json();
-  },
+  // ---------------------------------------------------------------- notifications
+  notifications: (limit = 50) => req<{ items: AppNotification[]; unreadCount: number }>(`/api/notifications?limit=${limit}`),
+  unreadCount: () => req<{ unreadCount: number }>('/api/notifications/unread-count'),
+  markAllRead: () => req('/api/notifications/read-all', json('PATCH')),
+  markRead: (id: number) => req(`/api/notifications/${id}/read`, json('PATCH')),
+  getPrefs: () => req<NotificationPrefs>('/api/notifications/preferences'),
+  updatePrefs: (p: Partial<NotificationPrefs>) => req<NotificationPrefs>('/api/notifications/preferences', json('PUT', p)),
 
-  async getMyHostEvents(): Promise<{ success: boolean; data: EventDetail[] }> {
-    const res = await fetch(`${API_BASE}/api/events/host/my-events`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
+  // ---------------------------------------------------------------- hosts
+  hosts: () => req<HostSummary[]>('/api/hosts'),
+  host: (id: number | string) => req<HostPage>(`/api/hosts/${id}`),
+  following: () => req<HostSummary[]>('/api/hosts/following'),
+  follow: (id: number) => req<{ hostId: number; following: boolean; followerCount: number }>(`/api/hosts/${id}/follow`, json('POST')),
+  unfollow: (id: number) => req<{ hostId: number; following: boolean; followerCount: number }>(`/api/hosts/${id}/follow`, json('DELETE')),
 
-  // Bookings / Checkout
-  async initiateCheckout(eventId: number, ticketTierId: number, idempotencyKey: string) {
-    const res = await fetch(`${API_BASE}/api/bookings/initiate`, {
-      method: 'POST',
-      headers: { ...getAuthHeaders(), 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ eventId, ticketTierId, idempotencyKey })
-    });
-    return res.json();
-  },
+  // ---------------------------------------------------------------- host studio
+  submitKyc: (data: any) => req('/api/host/kyc', json('POST', data)),
+  getMyKyc: () => req<HostProfile>('/api/host/kyc'),
+  getEscrowBreakdown: (eventId: number) => req<EscrowBreakdown>(`/api/host/escrow-breakdown/${eventId}`),
+  cancelEvent: (eventId: number) => req(`/api/host/cancel-event/${eventId}`, json('POST')),
+  hostRegistrations: (eventId: number) => req<HostRegistrations>(`/api/host/events/${eventId}/registrations`),
+  approveRegistration: (ticketId: number) => req<Ticket>(`/api/host/registrations/${ticketId}/approve`, json('POST')),
+  declineRegistration: (ticketId: number) => req<Ticket>(`/api/host/registrations/${ticketId}/decline`, json('POST')),
+  updateHostProfile: (p: { bio?: string; tagline?: string; avatarUrl?: string }) => req<HostPage>('/api/host/profile', json('PUT', p)),
+  announce: (p: { title: string; body: string; eventId?: number | null }) => req<Announcement>('/api/host/announcements', json('POST', p)),
 
-  async verifyPayment(orderId: string, paymentId: string, signature: string, idempotencyKey: string) {
-    const res = await fetch(`${API_BASE}/api/bookings/verify`, {
-      method: 'POST',
-      headers: { ...getAuthHeaders(), 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-        razorpaySignature: signature,
-        idempotencyKey
-      })
-    });
-    return res.json();
+  // ---------------------------------------------------------------- admin
+  getKycQueue: () => req<HostProfile[]>('/api/admin/kyc-queue'),
+  verifyKyc: (profileId: number, approve: boolean, reason?: string) => {
+    const q = new URLSearchParams({ approve: String(approve), ...(reason ? { reason } : {}) });
+    return req(`/api/admin/verify-kyc/${profileId}?${q}`, json('POST'));
   },
+  getAdminEvents: () => req<EventDetail[]>('/api/admin/events-queue'),
+  verifyEvent: (eventId: number, approve: boolean) => req(`/api/admin/verify-event/${eventId}?approve=${approve}`, json('POST')),
+  getDisputes: () => req<VenueDispute[]>('/api/admin/disputes'),
+  disputeAction: (eventId: number, action: string, adminNotes?: string) => req('/api/admin/dispute-action', json('POST', { eventId, action, adminNotes })),
+  getSettings: () => req<SystemSetting[]>('/api/admin/settings'),
+  updateSetting: (key: string, value: string, description?: string) => req('/api/admin/settings', json('PUT', { key, value, description })),
+  getLedger: () => req<LedgerEntry[]>('/api/admin/ledger'),
 
-  async getMyTickets(): Promise<{ success: boolean; data: Ticket[] }> {
-    const res = await fetch(`${API_BASE}/api/bookings/my-tickets`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async getTicketById(id: number): Promise<{ success: boolean; data: Ticket }> {
-    const res = await fetch(`${API_BASE}/api/bookings/ticket/${id}`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  // Host Escrow & KYC
-  async submitKyc(data: any) {
-    const res = await fetch(`${API_BASE}/api/host/kyc`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(data)
-    });
-    return res.json();
-  },
-
-  async getMyKyc(): Promise<{ success: boolean; data: HostProfile }> {
-    const res = await fetch(`${API_BASE}/api/host/kyc`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async getEscrowBreakdown(eventId: number): Promise<{ success: boolean; data: EscrowBreakdown }> {
-    const res = await fetch(`${API_BASE}/api/host/escrow-breakdown/${eventId}`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async cancelEvent(eventId: number) {
-    const res = await fetch(`${API_BASE}/api/host/cancel-event/${eventId}`, {
-      method: 'POST',
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  // Admin
-  async getKycQueue(): Promise<{ success: boolean; data: HostProfile[] }> {
-    const res = await fetch(`${API_BASE}/api/admin/kyc-queue`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async verifyKyc(profileId: number, approve: boolean, reason?: string) {
-    const query = new URLSearchParams({ approve: String(approve), ...(reason ? { reason } : {}) });
-    const res = await fetch(`${API_BASE}/api/admin/verify-kyc/${profileId}?${query}`, {
-      method: 'POST',
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async getAdminEvents(): Promise<{ success: boolean; data: EventDetail[] }> {
-    const res = await fetch(`${API_BASE}/api/admin/events-queue`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async verifyEvent(eventId: number, approve: boolean) {
-    const res = await fetch(`${API_BASE}/api/admin/verify-event/${eventId}?approve=${approve}`, {
-      method: 'POST',
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async getDisputes(): Promise<{ success: boolean; data: VenueDispute[] }> {
-    const res = await fetch(`${API_BASE}/api/admin/disputes`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async disputeAction(eventId: number, action: string, adminNotes?: string) {
-    const res = await fetch(`${API_BASE}/api/admin/dispute-action`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ eventId, action, adminNotes })
-    });
-    return res.json();
-  },
-
-  async getSettings(): Promise<{ success: boolean; data: SystemSetting[] }> {
-    const res = await fetch(`${API_BASE}/api/admin/settings`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  async updateSetting(key: string, value: string, description?: string) {
-    const res = await fetch(`${API_BASE}/api/admin/settings`, {
-      method: 'PUT',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ key, value, description })
-    });
-    return res.json();
-  },
-
-  async getLedger(): Promise<{ success: boolean; data: LedgerEntry[] }> {
-    const res = await fetch(`${API_BASE}/api/admin/ledger`, {
-      headers: getAuthHeaders()
-    });
-    return res.json();
-  },
-
-  // Python Geo-Verification & EXIF Fraud Engine
+  // ---------------------------------------------------------------- Python geo-verification & EXIF fraud engine
   async geoCheckIn(ticketId: number, latitude: number, longitude: number, accuracy: number) {
     const formData = new FormData();
     formData.append('ticket_id', String(ticketId));
     formData.append('latitude', String(latitude));
     formData.append('longitude', String(longitude));
     formData.append('accuracy', String(accuracy));
-
-    const res = await fetch(`${PYTHON_BASE}/api/geo/check-in`, {
-      method: 'POST',
-      body: formData
-    });
+    const res = await fetch(`${PYTHON_BASE}/api/geo/check-in`, { method: 'POST', body: formData });
     return res.json();
   },
 
   async reportVenue(formData: FormData) {
-    const res = await fetch(`${PYTHON_BASE}/api/geo/report-venue`, {
-      method: 'POST',
-      body: formData
-    });
+    const res = await fetch(`${PYTHON_BASE}/api/geo/report-venue`, { method: 'POST', body: formData });
     return res.json();
-  }
+  },
+
+  pythonBase: PYTHON_BASE
 };
+
+export type { EventDetail, Ticket, EscrowBreakdown };

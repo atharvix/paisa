@@ -102,6 +102,21 @@ service-python/
 
 ---
 
+### Notification endpoints (internal)
+
+Both require the `X-Internal-Token` header (`INTERNAL_SERVICE_TOKEN`) and return `401` otherwise.
+
+- `POST /api/notify/flush-outbox`: sends pending `email_outbox` rows now (the Java backend calls this after each commit).
+- `POST /api/notify/run-reminders?now=<ISO>`: runs the reminder sweep immediately; `now` is optional and used by tests.
+
+### Email & reminders (`notifier.py`)
+- **Outbox drain** (`email_outbox_job`, every `EMAIL_OUTBOX_INTERVAL_SECONDS`, default 30s): claims rows with `FOR UPDATE SKIP LOCKED` and sends them with `smtplib` (STARTTLS or SSL). Rows are marked `SENT`, or `SIMULATED` when `SMTP_HOST` is empty. Failures retry up to `EMAIL_MAX_ATTEMPTS`.
+- **Event reminders** (`event_reminder_job`, every `REMINDER_INTERVAL_SECONDS`, default 300s): a 24h reminder when the event starts in (1h, 24h], and a 1h reminder within the final hour. Uses `tickets.reminder_24h_sent` / `reminder_1h_sent` so each is sent once. In-app and email delivery honour `user_notification_prefs` (the reminders category plus the in-app/email channels).
+- Escrow payout releases notify the host; automatic refunds and crowd freezes notify ticket holders (`ESCROW_STATUS`).
+- Check-in accepts both `PAID_HELD_IN_ESCROW` and free `GOING` tickets; sold counts exclude `PENDING_APPROVAL` and `DECLINED`.
+
+---
+
 ## 3. Mathematical & Algorithmic Rules
 
 ### A. Haversine Great-Circle Distance

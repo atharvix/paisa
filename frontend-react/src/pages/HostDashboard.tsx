@@ -1,292 +1,324 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Plus, RefreshCw, CalendarX, Check, X, Users, Megaphone, Clock, ExternalLink, ChevronDown } from 'lucide-react';
 import { api } from '../services/api';
-import { EventDetail, EscrowBreakdown } from '../types';
-import { CountdownTimer } from '../components/CountdownTimer';
-import {
-  Calendar, Plus, ShieldCheck, AlertCircle,
-  XCircle, CheckCircle2, DollarSign, RefreshCw
-} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import type { EscrowBreakdown, EventDetail, HostPage, HostRegistrationRow, HostRegistrations } from '../types';
+import { StudioLayout } from '../components/Studio';
+import { Alert, Avatar, Empty, EscrowBadge, Poster, Spinner, TicketBadge, useToast } from '../components/ui';
+import { dateTime, inr, relTime, shortDate } from '../lib/kaigi';
+
+type Tab = 'overview' | 'guests' | 'page';
+
+const Countdown: React.FC<{ target: string }> = ({ target }) => {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const diff = new Date(target).getTime() - now;
+  if (diff <= 0) return <span className="t-h">Release window open</span>;
+  const h = Math.floor(diff / 3600_000), m = Math.floor((diff % 3600_000) / 60_000), s = Math.floor((diff % 60_000) / 1000);
+  return <span className="t-h t-mono" style={{ fontVariantNumeric: 'tabular-nums' }}>{h}h {String(m).padStart(2, '0')}m {String(s).padStart(2, '0')}s</span>;
+};
+
+const STATUS_BADGE: Record<string, string> = {
+  VERIFIED_LIVE: 'going', PENDING_VERIFICATION: 'pending', FROZEN_DISPUTE: 'danger', CANCELED: 'past', DRAFT: 'past', COMPLETED: 'past', RELEASED_SETTLED: 'past'
+};
+
+const answerText = (v: unknown) => Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v ?? '');
+
+const RegistrationRow: React.FC<{ r: HostRegistrationRow; onDecide?: (approve: boolean) => void; busy?: boolean }> = ({ r, onDecide, busy }) => {
+  const [open, setOpen] = useState(false);
+  const answers = (r.answers || []).filter((a) => a.value !== null && a.value !== '' && !(Array.isArray(a.value) && !a.value.length));
+  return (
+    <div style={{ borderBottom: '1px solid var(--line)' }}>
+      <div className="row" style={{ borderBottom: 0 }}>
+        <Avatar name={r.attendeeName} colorIndex={r.userId} size={40} />
+        <span className="flex-1 min-w-0">
+          <span className="block ell" style={{ fontWeight: 600 }}>{r.attendeeName || 'Guest'}</span>
+          <span className="t-sm muted ell">{r.attendeeEmail} · {r.tierName}{Number(r.price) > 0 ? ` · ${inr(r.price)}` : ''} · {relTime(r.createdAt)}</span>
+        </span>
+        {answers.length > 0 && (
+          <button type="button" className="mini-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label="Show answers">
+            <ChevronDown size={18} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform .2s' }} />
+          </button>
+        )}
+        {onDecide ? (
+          <span className="flex gap-2 flex-none">
+            <button type="button" className="btn light sm tap" disabled={busy} onClick={() => onDecide(false)} aria-label={`Decline ${r.attendeeName}`}><X size={16} />Decline</button>
+            <button type="button" className="btn dark sm tap" disabled={busy} onClick={() => onDecide(true)} aria-label={`Approve ${r.attendeeName}`}><Check size={16} />Approve</button>
+          </span>
+        ) : <TicketBadge status={r.status} />}
+      </div>
+      {open && (
+        <dl className="pb-3" style={{ paddingLeft: 52 }}>
+          {answers.map((a) => <div key={a.id} className="kv"><dt>{a.label}</dt><dd style={{ textAlign: 'right', maxWidth: '60%', wordBreak: 'break-word' }}>{answerText(a.value)}</dd></div>)}
+        </dl>
+      )}
+    </div>
+  );
+};
 
 export const HostDashboard: React.FC = () => {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
   const [events, setEvents] = useState<EventDetail[]>([]);
-  const [selectedBreakdown, setSelectedBreakdown] = useState<EscrowBreakdown | null>(null);
   const [loading, setLoading] = useState(true);
-  const [cancelLoading, setCancelLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [breakdown, setBreakdown] = useState<EscrowBreakdown | null>(null);
+  const [regs, setRegs] = useState<HostRegistrations | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [canceling, setCanceling] = useState(false);
+  const [me, setMe] = useState<HostPage | null>(null);
+  const [profile, setProfile] = useState({ tagline: '', bio: '', avatarUrl: '' });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [ann, setAnn] = useState({ title: '', body: '', eventId: '' });
+  const [posting, setPosting] = useState(false);
 
-  const fetchEvents = () => {
+  const tab = (params.get('tab') as Tab) || 'overview';
+  const selectedId = Number(params.get('event')) || events[0]?.id;
+  const selected = events.find((e) => e.id === selectedId) || null;
+  const setQ = (next: { event?: number; tab?: Tab }) => {
+    const p = new URLSearchParams(params);
+    if (next.event !== undefined) p.set('event', String(next.event));
+    if (next.tab) p.set('tab', next.tab);
+    setParams(p, { replace: true });
+  };
+
+  const loadEvents = useCallback(() => {
     setLoading(true);
     api.getMyHostEvents()
-      .then(res => {
-        if (res.success && res.data) {
-          setEvents(res.data);
-          if (res.data.length > 0) {
-            loadBreakdown(res.data[0].id);
-          }
-        }
-      })
-      .catch(err => setError(err.message))
+      .then((r) => (r.success && r.data ? setEvents(r.data) : setError(r.message || 'Could not load events')))
       .finally(() => setLoading(false));
-  };
-
-  const loadBreakdown = async (eventId: number) => {
-    try {
-      const res = await api.getEscrowBreakdown(eventId);
-      if (res.success && res.data) {
-        setSelectedBreakdown(res.data);
-      }
-    } catch (e: any) {
-      console.error('Breakdown fetch error:', e);
-    }
-  };
-
-  const handleCancelEvent = async (eventId: number) => {
-    if (!window.confirm('Are you sure you want to cancel this event? This will permanently cancel ticket sales and trigger automatic full refunds to all attendees from the escrow pool.')) {
-      return;
-    }
-
-    setCancelLoading(true);
-    setError(null);
-    try {
-      const res = await api.cancelEvent(eventId);
-      if (res.success) {
-        setSuccessMsg('Event canceled. Instant attendee refund pipeline triggered.');
-        fetchEvents();
-      } else {
-        setError(res.message || 'Failed to cancel event');
-      }
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setCancelLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchEvents();
   }, []);
 
+  useEffect(() => { loadEvents(); }, [loadEvents]);
+  useEffect(() => {
+    if (!user) return;
+    api.host(user.id).then((r) => {
+      if (r.success && r.data) { setMe(r.data); setProfile({ tagline: r.data.tagline || '', bio: r.data.bio || '', avatarUrl: r.data.avatarUrl || '' }); }
+    });
+  }, [user]);
+
+  const loadRegs = useCallback((id: number) => {
+    api.hostRegistrations(id).then((r) => r.success && setRegs(r.data || null));
+  }, []);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    setBreakdown(null);
+    setRegs(null);
+    api.getEscrowBreakdown(selectedId).then((r) => r.success && setBreakdown(r.data || null));
+    loadRegs(selectedId);
+  }, [selectedId, loadRegs]);
+
+  const decide = async (row: HostRegistrationRow, approve: boolean) => {
+    setBusyId(row.ticketId);
+    const r = approve ? await api.approveRegistration(row.ticketId) : await api.declineRegistration(row.ticketId);
+    setBusyId(null);
+    if (r.success) {
+      toast(approve ? `${row.attendeeName} is going. We emailed their ticket` : `Declined ${row.attendeeName}`);
+      if (selectedId) loadRegs(selectedId);
+      loadEvents();
+    } else toast(r.message || 'Could not update registration', true);
+  };
+
+  const cancel = async () => {
+    if (!selected) return;
+    if (!window.confirm(`Cancel “${selected.title}”? Ticket sales stop and every paid guest is refunded in full from escrow. Guests are notified.`)) return;
+    setCanceling(true);
+    const r = await api.cancelEvent(selected.id);
+    setCanceling(false);
+    if (r.success) { toast('Event canceled. Refunds are on their way'); loadEvents(); }
+    else toast(r.message || 'Could not cancel the event', true);
+  };
+
+  const saveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    const r = await api.updateHostProfile({ tagline: profile.tagline, bio: profile.bio, avatarUrl: profile.avatarUrl });
+    setSavingProfile(false);
+    if (r.success && r.data) { setMe(r.data); toast('Host page updated'); } else toast(r.message || 'Could not save', true);
+  };
+
+  const postAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPosting(true);
+    const r = await api.announce({ title: ann.title, body: ann.body, eventId: ann.eventId ? Number(ann.eventId) : null });
+    setPosting(false);
+    if (r.success) { toast('Announcement sent to your followers and guests'); setAnn({ title: '', body: '', eventId: '' }); api.host(user!.id).then((x) => x.success && setMe(x.data || null)); }
+    else toast(r.message || 'Could not post', true);
+  };
+
+  const pending = (regs?.registrations || []).filter((r) => r.status === 'PENDING_APPROVAL');
+  const others = (regs?.registrations || []).filter((r) => r.status !== 'PENDING_APPROVAL');
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      {/* Top Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222E40] pb-6">
-        <div>
-          <h1 className="font-editorial text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-            Organizer Escrow Studio
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Manage your verified event listings, track ticket sales, and monitor escrow settlement hold schedules.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <Link
-            to="/host/create-event"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-burgundy-700 hover:bg-burgundy-600 text-gold-200 text-xs font-semibold shadow-lg"
-          >
-            <Plus className="w-4 h-4" />
-            Create New Event
-          </Link>
-          <button
-            onClick={fetchEvents}
-            className="p-2 rounded-lg bg-[#131A26] border border-[#222E40] text-slate-400 hover:text-white"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="p-3.5 rounded-lg bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {successMsg && (
-        <div className="p-3.5 rounded-lg bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{successMsg}</span>
-        </div>
-      )}
-
-      {loading ? (
-        <div className="text-center py-20">
-          <div className="w-8 h-8 border-2 border-gold-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-sm text-slate-400 font-mono">Loading studio data...</p>
-        </div>
-      ) : events.length === 0 ? (
-        <div className="editorial-card p-12 text-center max-w-lg mx-auto">
-          <Calendar className="w-12 h-12 text-slate-500 mx-auto mb-4" />
-          <h3 className="text-lg font-bold text-white mb-1">No Events Published Yet</h3>
-          <p className="text-sm text-slate-400 mb-6">
-            Ensure your Host KYC is verified, then launch your first anti-scam escrow event.
-          </p>
-          <div className="flex justify-center gap-3">
-            <Link
-              to="/host/kyc"
-              className="px-4 py-2 bg-[#131A26] border border-[#222E40] text-slate-200 rounded-lg text-xs font-semibold"
-            >
-              Check KYC Status
-            </Link>
-            <Link
-              to="/host/create-event"
-              className="px-4 py-2 bg-burgundy-700 text-gold-200 rounded-lg text-xs font-semibold"
-            >
-              Create Listing
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Left 2 Cols: Events Table / Cards */}
-          <div className="lg:col-span-2 space-y-4">
-            <h2 className="font-editorial text-xl font-bold text-white mb-2">My Event Listings</h2>
-            {events.map(event => (
-              <div
-                key={event.id}
-                onClick={() => loadBreakdown(event.id)}
-                className={`editorial-card p-5 cursor-pointer transition-all ${
-                  selectedBreakdown?.eventId === event.id
-                    ? 'border-gold-500 ring-1 ring-gold-500/40'
-                    : 'hover:border-slate-700'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <span className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded ${
-                    event.status === 'VERIFIED_LIVE'
-                      ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/40'
-                      : event.status === 'FROZEN_DISPUTE'
-                      ? 'bg-rose-950/80 text-rose-300 border border-rose-500/40'
-                      : event.status === 'CANCELED'
-                      ? 'bg-slate-800 text-slate-400 border border-slate-700'
-                      : 'bg-amber-950/80 text-amber-300 border border-amber-500/40'
-                  }`}>
-                    {event.status.replace(/_/g, ' ')}
-                  </span>
-
-                  <span className="text-xs font-mono text-slate-400">
-                    ID: #{event.id}
-                  </span>
-                </div>
-
-                <h3 className="font-editorial text-lg font-bold text-white mb-1">
-                  {event.title}
-                </h3>
-                <p className="text-xs text-slate-400 line-clamp-1 mb-4">
-                  {event.venueName} • {new Date(event.startTime).toLocaleDateString()}
-                </p>
-
-                {/* Key Metrics Grid */}
-                <div className="grid grid-cols-3 gap-2 bg-[#0B0F17] p-3 rounded-lg border border-[#222E40] text-center font-mono text-xs">
-                  <div>
-                    <span className="text-[10px] text-slate-500 block uppercase">Tickets Sold</span>
-                    <span className="text-sm font-bold text-white">{event.totalTicketsSold}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 block uppercase">Checked In</span>
-                    <span className="text-sm font-bold text-emerald-400">{event.checkedInCount}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 block uppercase">Disputes</span>
-                    <span className={`text-sm font-bold ${event.disputeCount > 0 ? 'text-rose-400' : 'text-slate-400'}`}>
-                      {event.disputeCount}
+    <StudioLayout kind="host" title="Your events" subtitle="Track RSVPs, approve guests, watch escrow and talk to your followers."
+      actions={<>
+        <button type="button" className="btn light sm tap" onClick={loadEvents} aria-label="Refresh"><RefreshCw size={16} /></button>
+        <Link to="/host/create-event" className="btn dark sm tap"><Plus size={16} />New event</Link>
+      </>}>
+      {error && <Alert className="mb-4">{error}</Alert>}
+      {loading ? <Spinner /> : (
+        <div className="grid gap-6 lg:grid-cols-[340px_1fr]">
+          <aside>
+            {events.length === 0 ? (
+              <Empty icon={<CalendarX size={26} />} title="No events yet" body="Get KYC verified, then publish your first escrow-protected event."
+                     action={<Link to="/host/create-event" className="btn dark auto tap"><Plus size={18} />Create event</Link>} />
+            ) : (
+              <div className="flex flex-col gap-2">
+                {events.map((e) => (
+                  <button key={e.id} type="button" onClick={() => setQ({ event: e.id })}
+                          className={`box tap text-left ${e.id === selectedId ? 'sel' : ''}`} style={{ padding: 12 }}>
+                    <span className="flex gap-3 items-center">
+                      <Poster title={e.title} coverIndex={e.coverIndex} template={e.coverTemplate} showText={false} style={{ width: 52, height: 52, borderRadius: 10, flex: 'none' }} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block ell" style={{ fontWeight: 600 }}>{e.title}</span>
+                        <span className="t-xs muted ell">{shortDate(e.startTime)} · {e.goingCount ?? e.totalTicketsSold} going{(e.pendingCount ?? 0) > 0 ? ` · ${e.pendingCount} pending` : ''}</span>
+                        <span className={`badge ${STATUS_BADGE[e.status] || 'past'} mt-1`}>{e.status.replace(/_/g, ' ').toLowerCase()}</span>
+                      </span>
                     </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+
+          <section className="min-w-0">
+            <div className="seg-tabs flex gap-2 mb-4" role="tablist">
+              {([['overview', 'Overview'], ['guests', `Guests${(selected?.pendingCount ?? 0) > 0 ? ` · ${selected?.pendingCount}` : ''}`], ['page', 'Host page']] as [Tab, string][]).map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={tab === id} className={`chip tap ${tab === id ? 'on' : ''}`} onClick={() => setQ({ tab: id })}>{label}</button>
+              ))}
+            </div>
+
+            {tab === 'overview' && (selected ? (
+              <div className="flex flex-col gap-4">
+                <div className="card p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="t-title block">{selected.title}</span>
+                      <span className="t-sm muted">{dateTime(selected.startTime)} · {selected.venueName}</span>
+                    </div>
+                    <Link to={`/events/${selected.id}`} className="btn light sm tap"><ExternalLink size={15} />Event page</Link>
                   </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
+                    <div className="stat"><div className="stat-v">{selected.goingCount ?? selected.totalTicketsSold}</div><div className="stat-l">Going</div></div>
+                    <div className="stat"><div className="stat-v">{selected.pendingCount ?? 0}</div><div className="stat-l">Pending</div></div>
+                    <div className="stat"><div className="stat-v">{selected.checkedInCount}</div><div className="stat-l">Checked in</div></div>
+                    <div className="stat"><div className="stat-v" style={{ color: selected.disputeCount > 0 ? '#B42318' : undefined }}>{selected.disputeCount}</div><div className="stat-l">Disputes</div></div>
+                  </div>
+                  {selected.status === 'PENDING_VERIFICATION' && <Alert kind="warn" className="mt-4">Compliance is reviewing this event. It goes live (and your followers are notified) once it’s verified.</Alert>}
                 </div>
 
-                {/* Self-Service Cancellation Option */}
-                {event.status === 'VERIFIED_LIVE' && (
-                  <div className="mt-4 pt-3 border-t border-[#222E40] flex justify-end">
-                    <button
-                      type="button"
-                      disabled={cancelLoading}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCancelEvent(event.id);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-500/30 text-xs font-semibold"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      Cancel Event &amp; Trigger Instant Bulk Refunds
+                {breakdown && (
+                  <div className="card p-5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="t-h">Escrow</span>
+                      <EscrowBadge status={breakdown.escrowStatus === 'ON_HOLD' ? 'PAID_HELD_IN_ESCROW' : breakdown.escrowStatus === 'FROZEN_DISPUTE' ? 'FROZEN_DISPUTE' : breakdown.escrowStatus} />
+                    </div>
+                    {breakdown.escrowStatus === 'ON_HOLD' && (
+                      <div className="flex items-center gap-2 mt-3"><Clock size={16} className="muted" /><span className="t-sm muted">Payout releases in</span><Countdown target={breakdown.onHoldUntil} /></div>
+                    )}
+                    <dl className="mt-3">
+                      <div className="kv"><dt>Gross ticket sales</dt><dd>{inr(breakdown.grossTicketSales)}</dd></div>
+                      <div className="kv"><dt>Gateway fees</dt><dd>−{inr(breakdown.gatewayFeeAmount)}</dd></div>
+                      <div className="kv"><dt>Platform fee ({breakdown.platformFeePercent}%)</dt><dd>−{inr(breakdown.platformFeeAmount)}</dd></div>
+                      <div className="kv"><dt style={{ color: 'var(--ink)', fontWeight: 600 }}>Net payout held</dt><dd style={{ fontWeight: 700 }}>{inr(breakdown.netHeldPayout)}</dd></div>
+                      <div className="kv"><dt>Releases at</dt><dd>{dateTime(breakdown.onHoldUntil)}</dd></div>
+                    </dl>
+                    {breakdown.hostExternalAccountNote && <p className="t-xs muted mt-3">{breakdown.hostExternalAccountNote}</p>}
+                  </div>
+                )}
+
+                {selected.status === 'VERIFIED_LIVE' && (
+                  <div className="card p-5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0"><span className="block" style={{ fontWeight: 600 }}>Cancel event</span><span className="t-sm muted">Stops sales and refunds every paid guest from escrow.</span></div>
+                    <button type="button" className="btn sm tap" style={{ background: '#FDECEA', color: '#B42318' }} onClick={cancel} disabled={canceling}>
+                      {canceling && <span className="mini-spin dark" />}Cancel event
                     </button>
                   </div>
                 )}
               </div>
-            ))}
-          </div>
+            ) : <Empty icon={<CalendarX size={26} />} title="Pick an event" />)}
 
-          {/* Right 1 Col: Escrow & Settlement Breakdown Pane */}
-          <div className="lg:col-span-1">
-            <div className="sticky top-24 editorial-card p-6 space-y-6">
-              <div>
-                <span className="text-[11px] font-mono uppercase tracking-wider text-gold-400 block mb-1">
-                  Financial Settlement Breakdown
-                </span>
-                <h3 className="font-editorial text-xl font-bold text-white">
-                  Escrow Payout Vault
-                </h3>
-              </div>
-
-              {selectedBreakdown ? (
-                <div className="space-y-4">
-                  {/* Countdown Timer to Release */}
-                  <div className="p-4 rounded-xl bg-[#0B0F17] border border-gold-500/30 space-y-2">
-                    <span className="text-[11px] font-mono text-slate-400 block uppercase">
-                      Countdown to Payout Release (Event + 12h):
-                    </span>
-                    <CountdownTimer targetIso={selectedBreakdown.onHoldUntil} />
-                    <p className="text-[10px] text-slate-500 font-mono">
-                      Target: {new Date(selectedBreakdown.onHoldUntil).toLocaleString()}
-                    </p>
-                  </div>
-
-                  {/* Financial Breakdown Items */}
-                  <div className="p-4 rounded-xl bg-[#0B0F17] border border-[#222E40] space-y-2.5 text-xs font-mono">
-                    <div className="flex justify-between text-slate-300">
-                      <span>Gross Ticket Sales:</span>
-                      <span className="font-bold text-white">₹{Number(selectedBreakdown.grossTicketSales).toLocaleString()}</span>
-                    </div>
-                    <div className="flex justify-between text-slate-400">
-                      <span>Gateway Fee (~2%):</span>
-                      <span className="text-rose-400">-₹{Number(selectedBreakdown.gatewayFeeAmount).toLocaleString()}</span>
-                    </div>
-                    <div className="flex justify-between text-slate-400">
-                      <span>Platform Fee ({selectedBreakdown.platformFeePercent}%):</span>
-                      <span className="text-rose-400">-₹{Number(selectedBreakdown.platformFeeAmount).toLocaleString()}</span>
-                    </div>
-                    <div className="pt-2 border-t border-slate-800 flex justify-between font-bold text-sm">
-                      <span className="text-gold-300">Net Held Payout:</span>
-                      <span className="text-gold-400">₹{Number(selectedBreakdown.netHeldPayout).toLocaleString()}</span>
-                    </div>
-                    <div className="flex justify-between text-[11px] pt-1">
-                      <span className="text-slate-500">Vault Status:</span>
-                      <span className="text-emerald-400 font-bold">{selectedBreakdown.escrowStatus}</span>
-                    </div>
-                  </div>
-
-                  {/* Security Confirmation Notice */}
-                  <div className="p-3.5 rounded-xl bg-[#16202E] border border-blue-500/30 text-xs text-blue-200 leading-relaxed flex items-start gap-2.5">
-                    <ShieldCheck className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-semibold text-white mb-0.5">Host Balance Protection</p>
-                      <p className="text-[11px] text-slate-300">
-                        {selectedBreakdown.hostExternalAccountNote}
-                      </p>
-                    </div>
-                  </div>
+            {tab === 'guests' && (selected ? (
+              <div className="card p-5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="t-h">Guests</span>
+                  <span className="t-sm muted flex items-center gap-1"><Users size={15} />{regs?.goingCount ?? 0} going · {regs?.pendingCount ?? 0} pending</span>
                 </div>
-              ) : (
-                <p className="text-xs text-slate-500 text-center py-8 font-mono">
-                  Select an event to view its escrow ledger breakdown.
-                </p>
-              )}
-            </div>
-          </div>
+                {!regs ? <Spinner /> : (
+                  <>
+                    {regs.requiresApproval && (
+                      <>
+                        <p className="ce-sec">Waiting for approval</p>
+                        {pending.length === 0 ? <p className="t-sm muted">No pending requests.</p>
+                          : pending.map((r) => <RegistrationRow key={r.ticketId} r={r} busy={busyId === r.ticketId} onDecide={(a) => decide(r, a)} />)}
+                      </>
+                    )}
+                    <p className="ce-sec">Registered</p>
+                    {others.length === 0 ? <p className="t-sm muted">No one yet. Share your event page to get the word out.</p>
+                      : others.map((r) => <RegistrationRow key={r.ticketId} r={r} />)}
+                  </>
+                )}
+              </div>
+            ) : <Empty icon={<Users size={26} />} title="Pick an event" />)}
+
+            {tab === 'page' && (
+              <div className="grid gap-4 xl:grid-cols-2">
+                <form className="card p-5" onSubmit={saveProfile}>
+                  <div className="flex items-center gap-3">
+                    <Avatar initials={me?.initials} colorIndex={me?.colorIndex} size={56} square src={profile.avatarUrl || null} />
+                    <div className="min-w-0">
+                      <span className="t-h block">{me?.name || 'Your host page'}</span>
+                      <span className="t-sm muted">{me?.followerCount ?? 0} followers</span>
+                    </div>
+                  </div>
+                  <label className="lbl" htmlFor="hp-tag">Tagline</label>
+                  <input id="hp-tag" className="input" maxLength={140} value={profile.tagline} onChange={(e) => setProfile({ ...profile, tagline: e.target.value })} placeholder="Monthly AI meetups in Bengaluru" />
+                  <label className="lbl" htmlFor="hp-bio">Bio</label>
+                  <textarea id="hp-bio" className="input" rows={5} maxLength={2000} value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} placeholder="Tell guests who you are and what your events are like." />
+                  <label className="lbl" htmlFor="hp-av">Avatar image URL</label>
+                  <input id="hp-av" className="input" type="url" value={profile.avatarUrl} onChange={(e) => setProfile({ ...profile, avatarUrl: e.target.value })} placeholder="https://…" />
+                  <p className="t-xs muted mt-1">Must be an https link. Leave empty to use your initials.</p>
+                  <div className="flex gap-2 mt-5">
+                    <button type="submit" className="btn dark tap" disabled={savingProfile}>{savingProfile && <span className="mini-spin" />}Save</button>
+                    {user && <Link to={`/hosts/${user.id}`} className="btn light tap">View page</Link>}
+                  </div>
+                </form>
+
+                <div className="flex flex-col gap-4">
+                  <form className="card p-5" onSubmit={postAnnouncement}>
+                    <span className="t-h flex items-center gap-2"><Megaphone size={18} />Post an update</span>
+                    <p className="t-sm muted mt-1">Followers get it in-app and by email. If you pick an event, its guests are notified too.</p>
+                    <label className="lbl" htmlFor="an-ev">About</label>
+                    <select id="an-ev" className="input" value={ann.eventId} onChange={(e) => setAnn({ ...ann, eventId: e.target.value })}>
+                      <option value="">All followers (no specific event)</option>
+                      {events.filter((e) => e.status === 'VERIFIED_LIVE').map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+                    </select>
+                    <label className="lbl" htmlFor="an-title">Title</label>
+                    <input id="an-title" className="input" required maxLength={120} value={ann.title} onChange={(e) => setAnn({ ...ann, title: e.target.value })} placeholder="Doors open at 6:30" />
+                    <label className="lbl" htmlFor="an-body">Message</label>
+                    <textarea id="an-body" className="input" required rows={4} maxLength={2000} value={ann.body} onChange={(e) => setAnn({ ...ann, body: e.target.value })} />
+                    <button type="submit" className="btn dark tap mt-5" disabled={posting}>{posting && <span className="mini-spin" />}Send update</button>
+                  </form>
+                  {me && me.announcements.length > 0 && (
+                    <div className="card p-5">
+                      <span className="t-h">Recent updates</span>
+                      {me.announcements.slice(0, 5).map((a) => (
+                        <div key={a.id} className="row" style={{ alignItems: 'flex-start' }}>
+                          <span className="flex-1 min-w-0"><span className="block" style={{ fontWeight: 600 }}>{a.title}</span><span className="t-sm muted">{a.body}</span></span>
+                          <span className="t-xs muted flex-none">{relTime(a.createdAt)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
         </div>
       )}
-    </div>
+    </StudioLayout>
   );
 };

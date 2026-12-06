@@ -9,6 +9,7 @@ from database import get_db
 from models import Event, Ticket, VenueDispute, EscrowTransfer, LedgerEntry
 from geo_exif_service import haversine_distance_meters, validate_image_exif, get_dynamic_setting
 from config import settings
+from notifier import notify_ticket_holders
 
 logger = logging.getLogger("GeoApiRoutes")
 router = APIRouter(prefix="/api/geo", tags=["Geo & Anti-Scam Fraud Engine"])
@@ -41,7 +42,7 @@ def check_in_attendee(
             "checked_in_at": ticket.checked_in_at
         }
 
-    if ticket.status != "PAID_HELD_IN_ESCROW":
+    if ticket.status not in ("PAID_HELD_IN_ESCROW", "GOING"):
         raise HTTPException(
             status_code=400,
             detail=f"Ticket cannot be checked in. Current status: {ticket.status}"
@@ -152,7 +153,11 @@ async def report_ghost_venue(
 
     # Crowd Fraud Freeze Evaluation Algorithm
     # 1. Total tickets sold
-    total_tickets_sold = db.query(Ticket).filter(Ticket.event_id == event_id).count()
+    # Pending / declined RSVP requests are not attendees.
+    total_tickets_sold = db.query(Ticket).filter(
+        Ticket.event_id == event_id,
+        Ticket.status.notin_(["PENDING_APPROVAL", "DECLINED"])
+    ).count()
     if total_tickets_sold == 0:
         total_tickets_sold = 1
 
@@ -228,6 +233,12 @@ async def report_ghost_venue(
                 created_at=now
             )
             db.add(ledger_entry)
+            notify_ticket_holders(db, event, ("DISPUTE_FROZEN", "GOING", "CHECKED_IN"),
+                                  ntype="ESCROW_STATUS", category="ESCROW",
+                                  title=f"Escrow frozen: {event.title}",
+                                  body=f"{distinct_reporters} attendees reported this venue as fake or empty. "
+                                       "Payments are frozen and will be refunded.",
+                                  dedupe_prefix="ESCROW_FROZEN")
             db.commit()
             auto_frozen = True
 

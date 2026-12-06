@@ -73,6 +73,20 @@ The schema is defined in [`database/schema.sql`](file:///d:/per-por/nikunj_bhaiy
 
 ---
 
+### RSVP, notification & host-page tables
+
+| Table | Purpose |
+| :--- | :--- |
+| `host_follows` | `(follower_user_id, host_user_id)` unique pairs behind Follow / Following |
+| `host_announcements` | Host updates shown on `/hosts/:id`, optionally tied to an event |
+| `notifications` | In-app notification feed (`type`, `title`, `body`, `event_id`, `ticket_id`, `read_at`) |
+| `user_notification_prefs` | Per-user category toggles and email / in-app channel toggles |
+| `email_outbox` | Transactional email queue (`dedupe_key` unique) drained by the Python scheduler |
+
+New columns: `events.requires_approval`, `cover_index`, `cover_template`, `category`, `registration_questions` (JSONB). `tickets.attendee_name`, `attendee_email`, `registration_answers` (JSONB), `show_profile`, `decided_at`, `reminder_24h_sent`, `reminder_1h_sent`. `host_profiles.bio`, `tagline`, `avatar_url`. Ticket statuses gain `PENDING_APPROVAL`, `GOING` and `DECLINED`. A partial unique index (`uq_tickets_active_rsvp`) stops a user from holding two active free RSVPs for the same event. `schema.sql` is idempotent (`ADD COLUMN IF NOT EXISTS`), so re-running it migrates an existing database.
+
+---
+
 ## 2. Double-Entry Financial Invariant Rules
 
 To ensure complete financial integrity, the ledger obeys three mathematical invariants:

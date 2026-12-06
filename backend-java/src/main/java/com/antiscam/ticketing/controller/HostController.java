@@ -33,6 +33,7 @@ public class HostController {
     private final UserRepository userRepository;
     private final SystemSettingsCache settingsCache;
     private final LedgerService ledgerService;
+    private final com.antiscam.ticketing.service.NotificationService notificationService;
 
     public HostController(HostKycService hostKycService,
                           HostProfileRepository hostProfileRepository,
@@ -40,7 +41,9 @@ public class HostController {
                           EscrowTransferRepository escrowTransferRepository,
                           UserRepository userRepository,
                           SystemSettingsCache settingsCache,
-                          LedgerService ledgerService) {
+                          LedgerService ledgerService,
+                          com.antiscam.ticketing.service.NotificationService notificationService) {
+        this.notificationService = notificationService;
         this.hostKycService = hostKycService;
         this.hostProfileRepository = hostProfileRepository;
         this.eventRepository = eventRepository;
@@ -151,19 +154,24 @@ public class HostController {
             transfer.setDisputeReason("Host initiated self-service event cancellation and bulk attendee refunds");
             escrowTransferRepository.save(transfer);
 
-            // Record cancellation entry in immutable ledger
-            ledgerService.recordEntry(
-                    "CANCEL_EVT_" + eventId + "_" + System.currentTimeMillis(),
-                    "LEDGER_CANCEL_" + eventId + "_" + System.currentTimeMillis(),
-                    "ESCROW_POOL_EVENT_" + eventId,
-                    "USER_REFUND_POOL",
-                    transfer.getGrossAmount(),
-                    "INR",
-                    LedgerEntryType.AUTO_REFUND,
-                    "{\"reason\":\"Host initiated event cancellation\"}"
-            );
+            if (transfer.getGrossAmount() != null && transfer.getGrossAmount().signum() > 0) {
+                // Record cancellation entry in immutable ledger
+                ledgerService.recordEntry(
+                        "CANCEL_EVT_" + eventId + "_" + System.currentTimeMillis(),
+                        "LEDGER_CANCEL_" + eventId + "_" + System.currentTimeMillis(),
+                        "ESCROW_POOL_EVENT_" + eventId,
+                        "USER_REFUND_POOL",
+                        transfer.getGrossAmount(),
+                        "INR",
+                        LedgerEntryType.AUTO_REFUND,
+                        "{\"reason\":\"Host initiated event cancellation\"}"
+                );
+            }
         });
 
+        notificationService.notifyTicketHolders(event, com.antiscam.ticketing.entity.NotificationType.EVENT_UPDATE,
+                "Canceled: " + event.getTitle(),
+                "The host canceled this event. Paid tickets are refunded in full from escrow.");
         return ResponseEntity.ok(ApiResponse.ok("Event canceled successfully. Instant bulk attendee refunds scheduled.", null));
     }
 }

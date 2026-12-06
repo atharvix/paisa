@@ -45,6 +45,21 @@ app:
     simulation-mode: ${RAZORPAY_SIMULATION_MODE:true}
   python-service:
     url: ${PYTHON_SERVICE_URL:http://localhost:8000}
+  # Shared secret for Java -> Python internal calls (email outbox flush)
+  internal-token: ${INTERNAL_SERVICE_TOKEN:veritix-internal-dev-token}
+  # Public web app origin used in emails, calendar entries and wallet passes
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}
+  wallet:
+    organization-name: ${WALLET_ORGANIZATION_NAME:Veritix}
+    apple:
+      pass-type-id: ${APPLE_PASS_TYPE_ID:}
+      team-id: ${APPLE_TEAM_ID:}
+      cert-path: ${APPLE_CERT_PATH:}
+      cert-password: ${APPLE_CERT_PASSWORD:}
+      wwdr-cert-path: ${APPLE_WWDR_CERT_PATH:}
+    google:
+      issuer-id: ${GOOGLE_WALLET_ISSUER_ID:}
+      service-account-key-path: ${GOOGLE_WALLET_SERVICE_ACCOUNT_KEY_PATH:}
   defaults:
     platform-commission-percent: ${DEFAULT_PLATFORM_COMMISSION_PERCENT:10.0}
     escrow-hold-duration-seconds: ${DEFAULT_ESCROW_HOLD_DURATION_SECONDS:43200}

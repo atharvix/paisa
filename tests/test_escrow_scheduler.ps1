@@ -1,6 +1,6 @@
-# Save Suite 4 into tests/test_escrow_scheduler.ps1
-@'
 $ErrorActionPreference = "Stop"
+$env:Path += ";C:\Program Files\PostgreSQL\16\bin"
+if (-not $env:PGPASSWORD) { $env:PGPASSWORD = "postgres" }
 $JAVA_URL = "http://localhost:8080"
 $suffix   = Get-Random -Minimum 10000 -Maximum 99999
 
@@ -51,4 +51,3 @@ for ($sec = 5; $sec -le 90; $sec += 5) {
 psql -U postgres -d antiscam_ticketing -c "UPDATE system_settings SET setting_value = '43200' WHERE setting_key = 'ESCROW_HOLD_DURATION_SECONDS';" | Out-Null
 if (-not $released) { throw "Timed out waiting for APScheduler release." }
 Write-Host "[PASS][ESCROW-01] APScheduler settled Event #$targetEvId to RELEASED." -ForegroundColor Green
-'@ | Set-Content -Path "D:\per-por\nikunj_bhaiya\tests\test_escrow_scheduler.ps1" -Encoding UTF8

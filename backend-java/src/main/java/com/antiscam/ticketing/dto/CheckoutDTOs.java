@@ -5,6 +5,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Map;
+import com.fasterxml.jackson.databind.JsonNode;
 
 public class CheckoutDTOs {
 
@@ -26,6 +28,21 @@ public class CheckoutDTOs {
         public void setTicketTierId(Long ticketTierId) { this.ticketTierId = ticketTierId; }
         public String getIdempotencyKey() { return idempotencyKey; }
         public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
+
+        // Optional registration-sheet details (name, email, host questions, profile visibility)
+        private String attendeeName;
+        private String attendeeEmail;
+        private Map<String, Object> answers;
+        private Boolean showProfile;
+
+        public String getAttendeeName() { return attendeeName; }
+        public void setAttendeeName(String attendeeName) { this.attendeeName = attendeeName; }
+        public String getAttendeeEmail() { return attendeeEmail; }
+        public void setAttendeeEmail(String attendeeEmail) { this.attendeeEmail = attendeeEmail; }
+        public Map<String, Object> getAnswers() { return answers; }
+        public void setAnswers(Map<String, Object> answers) { this.answers = answers; }
+        public Boolean getShowProfile() { return showProfile; }
+        public void setShowProfile(Boolean showProfile) { this.showProfile = showProfile; }
     }
 
     public static class OrderInitiateResponse {
@@ -80,6 +97,30 @@ public class CheckoutDTOs {
         public void setRazorpaySignature(String razorpaySignature) { this.razorpaySignature = razorpaySignature; }
         public String getIdempotencyKey() { return idempotencyKey; }
         public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
+
+        /** Tier the seat was reserved on (sent by the app; older clients fall back to the reservation lookup). */
+        private Long ticketTierId;
+        private Long eventId;
+
+        public Long getTicketTierId() { return ticketTierId; }
+        public void setTicketTierId(Long ticketTierId) { this.ticketTierId = ticketTierId; }
+        public Long getEventId() { return eventId; }
+        public void setEventId(Long eventId) { this.eventId = eventId; }
+
+        // Optional registration-sheet details (name, email, host questions, profile visibility)
+        private String attendeeName;
+        private String attendeeEmail;
+        private Map<String, Object> answers;
+        private Boolean showProfile;
+
+        public String getAttendeeName() { return attendeeName; }
+        public void setAttendeeName(String attendeeName) { this.attendeeName = attendeeName; }
+        public String getAttendeeEmail() { return attendeeEmail; }
+        public void setAttendeeEmail(String attendeeEmail) { this.attendeeEmail = attendeeEmail; }
+        public Map<String, Object> getAnswers() { return answers; }
+        public void setAnswers(Map<String, Object> answers) { this.answers = answers; }
+        public Boolean getShowProfile() { return showProfile; }
+        public void setShowProfile(Boolean showProfile) { this.showProfile = showProfile; }
     }
 
     public static class TicketDetailResponse {
@@ -100,8 +141,48 @@ public class CheckoutDTOs {
         private OffsetDateTime checkedInAt;
         private OffsetDateTime escrowReleaseTime;
         private String idempotencyKey;
+        private Long hostId;
+        private String hostName;
+        private String eventStatus;
+        private String escrowStatus;
+        private Integer coverIndex;
+        private String coverTemplate;
+        private Boolean requiresApproval;
+        private String attendeeName;
+        private String attendeeEmail;
+        private Boolean showProfile;
+        private JsonNode registrationAnswers;
+        private OffsetDateTime createdAt;
+        private OffsetDateTime decidedAt;
 
         public TicketDetailResponse() {}
+
+        public Long getHostId() { return hostId; }
+        public void setHostId(Long hostId) { this.hostId = hostId; }
+        public String getHostName() { return hostName; }
+        public void setHostName(String hostName) { this.hostName = hostName; }
+        public String getEventStatus() { return eventStatus; }
+        public void setEventStatus(String eventStatus) { this.eventStatus = eventStatus; }
+        public String getEscrowStatus() { return escrowStatus; }
+        public void setEscrowStatus(String escrowStatus) { this.escrowStatus = escrowStatus; }
+        public Integer getCoverIndex() { return coverIndex; }
+        public void setCoverIndex(Integer coverIndex) { this.coverIndex = coverIndex; }
+        public String getCoverTemplate() { return coverTemplate; }
+        public void setCoverTemplate(String coverTemplate) { this.coverTemplate = coverTemplate; }
+        public Boolean getRequiresApproval() { return requiresApproval; }
+        public void setRequiresApproval(Boolean requiresApproval) { this.requiresApproval = requiresApproval; }
+        public String getAttendeeName() { return attendeeName; }
+        public void setAttendeeName(String attendeeName) { this.attendeeName = attendeeName; }
+        public String getAttendeeEmail() { return attendeeEmail; }
+        public void setAttendeeEmail(String attendeeEmail) { this.attendeeEmail = attendeeEmail; }
+        public Boolean getShowProfile() { return showProfile; }
+        public void setShowProfile(Boolean showProfile) { this.showProfile = showProfile; }
+        public JsonNode getRegistrationAnswers() { return registrationAnswers; }
+        public void setRegistrationAnswers(JsonNode registrationAnswers) { this.registrationAnswers = registrationAnswers; }
+        public OffsetDateTime getCreatedAt() { return createdAt; }
+        public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
+        public OffsetDateTime getDecidedAt() { return decidedAt; }
+        public void setDecidedAt(OffsetDateTime decidedAt) { this.decidedAt = decidedAt; }
 
         public Long getId() { return id; }
         public void setId(Long id) { this.id = id; }

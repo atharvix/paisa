@@ -32,6 +32,8 @@ public class AdminController {
     private final EscrowTransferRepository escrowTransferRepository;
     private final SystemSettingService settingService;
     private final LedgerService ledgerService;
+    private final com.antiscam.ticketing.service.HostPageService hostPageService;
+    private final com.antiscam.ticketing.service.NotificationService notificationService;
 
     public AdminController(HostKycService hostKycService,
                            EventService eventService,
@@ -39,7 +41,11 @@ public class AdminController {
                            VenueDisputeRepository disputeRepository,
                            EscrowTransferRepository escrowTransferRepository,
                            SystemSettingService settingService,
-                           LedgerService ledgerService) {
+                           LedgerService ledgerService,
+                           com.antiscam.ticketing.service.HostPageService hostPageService,
+                           com.antiscam.ticketing.service.NotificationService notificationService) {
+        this.hostPageService = hostPageService;
+        this.notificationService = notificationService;
         this.hostKycService = hostKycService;
         this.eventService = eventService;
         this.eventRepository = eventRepository;
@@ -69,11 +75,16 @@ public class AdminController {
     }
 
     @PostMapping("/verify-event/{eventId}")
-    public ResponseEntity<ApiResponse<Event>> verifyEvent(
+    public ResponseEntity<ApiResponse<EventResponses.EventDetailResponse>> verifyEvent(
             @PathVariable Long eventId,
             @RequestParam boolean approve) {
+        EventStatus before = eventRepository.findById(eventId).map(Event::getStatus).orElse(null);
         Event event = eventService.verifyEvent(eventId, approve);
-        return ResponseEntity.ok(ApiResponse.ok(approve ? "Event approved and live for ticket sales" : "Event rejected/drafted", event));
+        if (approve && before != EventStatus.VERIFIED_LIVE && event.getStatus() == EventStatus.VERIFIED_LIVE) {
+            hostPageService.notifyFollowersOfNewEvent(event.getId());
+        }
+        return ResponseEntity.ok(ApiResponse.ok(approve ? "Event approved and live for ticket sales" : "Event rejected/drafted",
+                eventService.mapToDetailResponse(event)));
     }
 
     @GetMapping("/disputes")
@@ -98,17 +109,24 @@ public class AdminController {
                 escrow.setDisputeReason("Admin manual override: Confirmed scam/empty venue fraud. Escrow frozen for attendee refunds.");
                 escrowTransferRepository.save(escrow);
 
-                ledgerService.recordEntry(
-                        "DISPUTE_FREEZE_" + event.getId() + "_" + System.currentTimeMillis(),
-                        "LEDGER_FREEZE_" + event.getId() + "_" + System.currentTimeMillis(),
-                        "ESCROW_POOL_EVENT_" + event.getId(),
-                        "DISPUTE_FROZEN_HOLD",
-                        escrow.getGrossAmount(),
-                        "INR",
-                        LedgerEntryType.DISPUTE_FREEZE,
-                        "{\"adminNotes\":\"" + request.getAdminNotes() + "\"}"
-                );
+                if (escrow.getGrossAmount() != null && escrow.getGrossAmount().signum() > 0) {
+                    String safeNotes = request.getAdminNotes() == null ? "" : request.getAdminNotes()
+                            .replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
+                    ledgerService.recordEntry(
+                            "DISPUTE_FREEZE_" + event.getId() + "_" + System.currentTimeMillis(),
+                            "LEDGER_FREEZE_" + event.getId() + "_" + System.currentTimeMillis(),
+                            "ESCROW_POOL_EVENT_" + event.getId(),
+                            "DISPUTE_FROZEN_HOLD",
+                            escrow.getGrossAmount(),
+                            "INR",
+                            LedgerEntryType.DISPUTE_FREEZE,
+                            "{\"adminNotes\":\"" + safeNotes + "\"}"
+                    );
+                }
             });
+            notificationService.notifyTicketHolders(event, com.antiscam.ticketing.entity.NotificationType.ESCROW_STATUS,
+                    "Escrow frozen: " + event.getTitle(),
+                    "An admin confirmed the venue dispute. Your payment is frozen and will be refunded.");
             return ResponseEntity.ok(ApiResponse.ok("Event escrow forcibly frozen and attendee refund cycle initiated.", null));
         } else if ("DISMISS_DISPUTE_AND_RELEASE".equalsIgnoreCase(request.getAction())) {
             event.setStatus(EventStatus.VERIFIED_LIVE);
@@ -119,6 +137,9 @@ public class AdminController {
                 escrow.setDisputeReason("Admin verified legitimacy: false dispute reports dismissed.");
                 escrowTransferRepository.save(escrow);
             });
+            notificationService.notifyTicketHolders(event, com.antiscam.ticketing.entity.NotificationType.ESCROW_STATUS,
+                    "Dispute reviewed: " + event.getTitle(),
+                    "Admins verified the venue. The event is on and escrow follows the normal schedule.");
             return ResponseEntity.ok(ApiResponse.ok("Disputes dismissed. Escrow restored to normal clearance schedule.", null));
         } else {
             throw new IllegalArgumentException("Unknown dispute action: " + request.getAction());

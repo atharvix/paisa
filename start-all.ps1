@@ -5,6 +5,7 @@
 #>
 
 $ErrorActionPreference = "Continue"
+$ProgressPreference = "SilentlyContinue"
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host " Starting Anti-Scam Event Ticketing & Escrow Settlement Platform " -ForegroundColor Yellow
 Write-Host " Running directly on Bare-Metal Local OS Processes (No Docker)   " -ForegroundColor Cyan
@@ -31,7 +32,12 @@ Write-Host " - Node.js: $NodeVer"
 # 2. Check Database Connectivity
 Write-Host "`n[2/5] Checking PostgreSQL Database Service (Port 5432)..." -ForegroundColor Green
 $DbPort = 5432
-$DbTest = Test-NetConnection -ComputerName "localhost" -Port $DbPort -InformationLevel Quiet
+$DbTest = $false
+try {
+    $tcp = [System.Net.Sockets.TcpClient]::new()
+    $DbTest = $tcp.ConnectAsync("localhost", $DbPort).Wait(1500)
+    $tcp.Dispose()
+} catch { $DbTest = $false }
 if ($DbTest) {
     Write-Host "PostgreSQL is reachable on port 5432." -ForegroundColor Green
 } else {

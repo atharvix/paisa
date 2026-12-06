@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS host_profiles (
     kyc_status VARCHAR(50) NOT NULL DEFAULT 'PENDING' CHECK (kyc_status IN ('PENDING', 'VERIFIED', 'REJECTED')),
     kyc_document_url TEXT,
     rejection_reason TEXT,
+    bio TEXT,                       -- public host/calendar page bio
+    tagline VARCHAR(160),
+    avatar_url TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -58,6 +61,11 @@ CREATE TABLE IF NOT EXISTS events (
     escrow_release_time TIMESTAMPTZ NOT NULL, -- end_time + default_escrow_hold_duration
     status VARCHAR(50) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PENDING_VERIFICATION', 'VERIFIED_LIVE', 'COMPLETED', 'CANCELED', 'FROZEN_DISPUTE', 'RELEASED_SETTLED')),
     venue_booking_proof_url TEXT NOT NULL,
+    requires_approval BOOLEAN NOT NULL DEFAULT FALSE,           -- free RSVPs wait for host approval
+    cover_index SMALLINT NOT NULL DEFAULT 0,                    -- Kaigi pastel COVERS palette index
+    cover_template VARCHAR(40),                                 -- optional designPoster template id
+    category VARCHAR(40),
+    registration_questions JSONB NOT NULL DEFAULT '[]'::jsonb,  -- custom host questions
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -94,11 +102,19 @@ CREATE TABLE IF NOT EXISTS tickets (
     payment_gateway_order_id VARCHAR(128),
     payment_gateway_payment_id VARCHAR(128),
     idempotency_key VARCHAR(128) UNIQUE NOT NULL,
-    status VARCHAR(50) NOT NULL DEFAULT 'PAID_HELD_IN_ESCROW' CHECK (status IN ('PAID_HELD_IN_ESCROW', 'CHECKED_IN', 'DISPUTE_FROZEN', 'AUTO_REFUNDED', 'SETTLED_RELEASED')),
+    -- Paid escrow lifecycle + free RSVP / host-approval lifecycle (PENDING_APPROVAL -> GOING | DECLINED)
+    status VARCHAR(50) NOT NULL DEFAULT 'PAID_HELD_IN_ESCROW' CHECK (status IN ('PAID_HELD_IN_ESCROW', 'CHECKED_IN', 'DISPUTE_FROZEN', 'AUTO_REFUNDED', 'SETTLED_RELEASED', 'PENDING_APPROVAL', 'GOING', 'DECLINED')),
     qr_code_signature TEXT NOT NULL,
     checked_in_at TIMESTAMPTZ,
     check_in_latitude NUMERIC(10, 7),
     check_in_longitude NUMERIC(10, 7),
+    attendee_name VARCHAR(255),
+    attendee_email VARCHAR(255),
+    registration_answers JSONB,
+    show_profile BOOLEAN NOT NULL DEFAULT TRUE,
+    decided_at TIMESTAMPTZ,
+    reminder_24h_sent BOOLEAN NOT NULL DEFAULT FALSE,
+    reminder_1h_sent BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -107,6 +123,8 @@ CREATE INDEX IF NOT EXISTS idx_tickets_event ON tickets(event_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_user ON tickets(user_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 CREATE INDEX IF NOT EXISTS idx_tickets_idempotency ON tickets(idempotency_key);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tickets_active_rsvp ON tickets(event_id, user_id) WHERE status IN ('PENDING_APPROVAL', 'GOING');
+CREATE INDEX IF NOT EXISTS idx_tickets_reminders_pending ON tickets(event_id) WHERE reminder_24h_sent = FALSE OR reminder_1h_sent = FALSE;
 
 -- 6. ESCROW TRANSFERS
 CREATE TABLE IF NOT EXISTS escrow_transfers (
@@ -199,3 +217,86 @@ CREATE TABLE IF NOT EXISTS system_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_by VARCHAR(100) DEFAULT 'SYSTEM'
 );
+
+-- ==============================================================================
+-- 11-15. KAIGI FEATURES: host follows, announcements, notifications, prefs, email outbox
+-- (existing databases: run database/migrations/002_kaigi_rsvp_notifications_follows.sql)
+-- ==============================================================================
+
+-- ----------------------------------------------------------- host follows
+CREATE TABLE IF NOT EXISTS host_follows (
+    id BIGSERIAL PRIMARY KEY,
+    follower_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    host_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_host_follow UNIQUE (follower_user_id, host_user_id),
+    CONSTRAINT chk_no_self_follow CHECK (follower_user_id <> host_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_host_follows_host ON host_follows(host_user_id);
+CREATE INDEX IF NOT EXISTS idx_host_follows_follower ON host_follows(follower_user_id);
+
+-- ------------------------------------------------------ host announcements
+CREATE TABLE IF NOT EXISTS host_announcements (
+    id BIGSERIAL PRIMARY KEY,
+    host_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_id BIGINT REFERENCES events(id) ON DELETE SET NULL,
+    title VARCHAR(200) NOT NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_host_announcements_host ON host_announcements(host_user_id, created_at DESC);
+
+-- ------------------------------------------------------------ notifications
+CREATE TABLE IF NOT EXISTS notifications (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type VARCHAR(50) NOT NULL CHECK (type IN (
+        'REGISTRATION_CONFIRMED', 'REGISTRATION_PENDING', 'REGISTRATION_APPROVED', 'REGISTRATION_DECLINED',
+        'REGISTRATION_REQUEST', 'TICKET_PURCHASED', 'EVENT_REMINDER', 'EVENT_UPDATE',
+        'ESCROW_STATUS', 'HOST_NEW_EVENT', 'HOST_ANNOUNCEMENT'
+    )),
+    title VARCHAR(255) NOT NULL,
+    body TEXT NOT NULL,
+    event_id BIGINT REFERENCES events(id) ON DELETE SET NULL,
+    ticket_id BIGINT REFERENCES tickets(id) ON DELETE SET NULL,
+    actor_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id) WHERE is_read = FALSE;
+
+-- ------------------------------------------------- notification preferences
+CREATE TABLE IF NOT EXISTS user_notification_prefs (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    reminders_enabled BOOLEAN NOT NULL DEFAULT TRUE,      -- 24h / 1h event reminders
+    host_updates_enabled BOOLEAN NOT NULL DEFAULT TRUE,   -- announcements, event changes
+    new_events_enabled BOOLEAN NOT NULL DEFAULT TRUE,     -- new events from followed hosts
+    approvals_enabled BOOLEAN NOT NULL DEFAULT TRUE,      -- host accepted / declined
+    escrow_updates_enabled BOOLEAN NOT NULL DEFAULT TRUE, -- freeze / refund / payout changes
+    email_enabled BOOLEAN NOT NULL DEFAULT TRUE,          -- channel: email
+    in_app_enabled BOOLEAN NOT NULL DEFAULT TRUE,         -- channel: in-app bell
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ---------------------------------------------------------- email outbox
+-- Java (and Python) enqueue rendered emails here; the Python APScheduler outbox
+-- worker delivers them over SMTP (or marks them SIMULATED when SMTP is unset).
+CREATE TABLE IF NOT EXISTS email_outbox (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    to_email VARCHAR(255) NOT NULL,
+    subject VARCHAR(255) NOT NULL,
+    html_body TEXT NOT NULL,
+    text_body TEXT,
+    kind VARCHAR(50) NOT NULL,
+    event_id BIGINT REFERENCES events(id) ON DELETE SET NULL,
+    ticket_id BIGINT REFERENCES tickets(id) ON DELETE SET NULL,
+    dedupe_key VARCHAR(160) UNIQUE,
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'SIMULATED', 'FAILED')),
+    attempts INT NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_email_outbox_pending ON email_outbox(created_at) WHERE status = 'PENDING';

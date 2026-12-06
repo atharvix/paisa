@@ -49,27 +49,50 @@ def validate_image_exif(image_bytes: bytes) -> Dict[str, Any]:
 
     try:
         image = Image.open(BytesIO(image_bytes))
-        exif_raw = image._getexif()
+        exif = {}
 
-        if not exif_raw:
+        # Merge modern Pillow Image.getexif() (IFD0 + ExifIFD) and legacy JPEG _getexif()
+        exif_obj = image.getexif()
+        if exif_obj:
+            for tag_id, value in exif_obj.items():
+                tag_name = ExifTags.TAGS.get(tag_id, str(tag_id))
+                exif[tag_name] = value
+            if hasattr(exif_obj, "get_ifd"):
+                try:
+                    for tag_id, value in exif_obj.get_ifd(0x8769).items():
+                        tag_name = ExifTags.TAGS.get(tag_id, str(tag_id))
+                        exif.setdefault(tag_name, value)
+                except Exception:
+                    pass
+
+        legacy_getter = getattr(image, "_getexif", None)
+        if callable(legacy_getter):
+            try:
+                legacy_raw = legacy_getter() or {}
+                for tag_id, value in legacy_raw.items():
+                    tag_name = ExifTags.TAGS.get(tag_id, str(tag_id))
+                    exif.setdefault(tag_name, value)
+            except Exception:
+                pass
+
+        if not exif:
             return result
 
-        exif = {}
-        for tag_id, value in exif_raw.items():
-            tag_name = ExifTags.TAGS.get(tag_id, str(tag_id))
-            exif[tag_name] = value
+        def _clean(val: Any) -> str:
+            return str(val).replace("\x00", "").strip()
 
         make = exif.get("Make")
         model = exif.get("Model")
         date_str = exif.get("DateTimeOriginal") or exif.get("DateTimeDigitized") or exif.get("DateTime")
 
-        result["camera_make"] = str(make).strip() if make else None
-        result["camera_model"] = str(model).strip() if model else None
+        result["camera_make"] = _clean(make)[:100] if make else None
+        result["camera_model"] = _clean(model)[:100] if model else None
 
         if date_str:
             try:
+                clean_date = _clean(date_str)
                 # Format typically 'YYYY:MM:DD HH:MM:SS'
-                capture_dt = datetime.strptime(str(date_str).strip(), "%Y:%m:%d %H:%M:%S")
+                capture_dt = datetime.strptime(clean_date, "%Y:%m:%d %H:%M:%S")
                 capture_dt = capture_dt.replace(tzinfo=timezone.utc)
                 result["capture_time"] = capture_dt
 
@@ -81,7 +104,7 @@ def validate_image_exif(image_bytes: bytes) -> Dict[str, Any]:
                     result["details"] = f"Photo timestamp is too old ({age_hours:.1f} hours old). Live venue photo required."
                 else:
                     result["status"] = "VERIFIED_VALID"
-                    result["details"] = f"Verified camera shot from {make or 'Camera'} {model or ''} taken at {date_str}."
+                    result["details"] = f"Verified camera shot from {result['camera_make'] or 'Camera'} {result['camera_model'] or ''} taken at {clean_date}."
             except Exception as e:
                 result["status"] = "SUSPECT_METADATA_MISSING"
                 result["details"] = f"Could not parse EXIF date: {e}"

@@ -1,43 +1,30 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: [
-    "./index.html",
-    "./src/**/*.{js,ts,jsx,tsx}",
-  ],
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+  // Kaigi uses .btn.outline / .badge.* component classes; keep Tailwind utilities from colliding with them.
+  blocklist: ['outline', 'invisible', 'collapse'],
   theme: {
     extend: {
       colors: {
-        burgundy: {
-          900: '#2E060F',
-          800: '#3D0A16',
-          700: '#4A0E1C', // primary brand deep burgundy
-          600: '#661427',
-          500: '#8A1B35',
-          100: '#FBECEF',
-          50: '#FDF7F8',
-        },
-        gold: {
-          600: '#B89225',
-          500: '#D4AF37', // warm gold accent
-          400: '#E5C453',
-          300: '#F2D978',
-          100: '#FBF5DC',
-          50: '#FDFBF2',
-        },
-        surface: {
-          dark: '#0B0F17',
-          card: '#131A26',
-          border: '#222E40',
-          muted: '#8B9BB4',
-          ivory: '#F9FAFB',
-        }
+        ink: '#131517',
+        muted: '#737577',
+        line: '#EBECED',
+        line2: '#DCDDDE',
+        fill: '#F4F5F6',
+        fill2: '#ECEDEE',
+        cta: '#333537',
+        going: { bg: '#E7F6EC', fg: '#157A3B' },
+        pending: { bg: '#FFF3E0', fg: '#9A5B00' },
+        invited: { bg: '#EAF1FF', fg: '#2357C6' },
+        danger: { bg: '#FDE8E8', fg: '#B42318' }
       },
       fontFamily: {
-        serif: ['Georgia', 'Cambria', 'serif'],
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        mono: ['JetBrains Mono', 'Fira Code', 'monospace']
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+        serif: ['"Instrument Serif"', 'Georgia', 'serif'],
+        display: ['"Bricolage Grotesque"', 'Inter', 'sans-serif'],
+        mono: ['"Space Mono"', 'ui-monospace', 'monospace']
       }
-    },
+    }
   },
-  plugins: [],
-}
+  plugins: []
+};

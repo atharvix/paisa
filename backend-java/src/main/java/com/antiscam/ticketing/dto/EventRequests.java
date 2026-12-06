@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 
 public class EventRequests {
 
@@ -64,7 +65,28 @@ public class EventRequests {
         @NotEmpty(message = "At least one ticket tier is required")
         private List<TicketTierRequest> ticketTiers;
 
+        /** Free RSVPs wait for host approval (paid tiers are always gated by escrow checkout). */
+        private Boolean requiresApproval;
+        /** Kaigi pastel COVERS index 0-7. */
+        private Integer coverIndex;
+        /** Optional designPoster template id (sticker, billboard, editorial, ...). */
+        private String coverTemplate;
+        private String category;
+        /** [{id?, type, label, required, options[]}] custom registration questions. */
+        private List<Map<String, Object>> registrationQuestions;
+
         public CreateEventRequest() {}
+
+        public Boolean getRequiresApproval() { return requiresApproval; }
+        public void setRequiresApproval(Boolean requiresApproval) { this.requiresApproval = requiresApproval; }
+        public Integer getCoverIndex() { return coverIndex; }
+        public void setCoverIndex(Integer coverIndex) { this.coverIndex = coverIndex; }
+        public String getCoverTemplate() { return coverTemplate; }
+        public void setCoverTemplate(String coverTemplate) { this.coverTemplate = coverTemplate; }
+        public String getCategory() { return category; }
+        public void setCategory(String category) { this.category = category; }
+        public List<Map<String, Object>> getRegistrationQuestions() { return registrationQuestions; }
+        public void setRegistrationQuestions(List<Map<String, Object>> registrationQuestions) { this.registrationQuestions = registrationQuestions; }
 
         public String getTitle() { return title; }
         public void setTitle(String title) { this.title = title; }

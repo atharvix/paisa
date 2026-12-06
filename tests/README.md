@@ -14,6 +14,7 @@ tests/
 ├── test_adversarial_fraud.ps1   # Suite 2: GPS accuracy spoof rejection, stripped EXIF flagging, 3-reporter crowd freeze
 ├── test_security_rbac.ps1       # Suite 3: Attendee privilege escalation (403) & unverified host event creation block
 ├── test_escrow_scheduler.ps1    # Suite 4: APScheduler 60s background worker hold maturity release & ledger entry
+├── test_kaigi_features.ps1      # Kaigi suite (runner prints SUITE 4): RSVP (free + approval), guest list, notifications, follow/unfollow, host page, calendar (.ics + Google) and wallet endpoints, reminders
 ├── loadtest_1000_users.py       # Concurrency: 1,000 concurrent requests across 200 worker threads (Python)
 ├── loadtest_1000_users.js       # Concurrency: k6 load test script (1,000 virtual users, p95 < 500ms)
 ├── audit_ledger_invariants.sql  # SQL Audit: Escrow split balance parity & ticket tier capacity invariants
@@ -137,6 +138,26 @@ tests/
   psql -U postgres -d antiscam_ticketing -f .\tests\audit_ledger_invariants.sql
   Remove-Item Env:PGPASSWORD
   ```
+
+---
+
+### Kaigi features suite (`test_kaigi_features.ps1`)
+Creates its own host, admin and attendees, then verifies:
+- public host page with bio and verified badge; follow is idempotent, self-follow returns `400`, anonymous follow is blocked, and the following list is correct
+- publishing events as admin sends followers in-app notifications and queues emails
+- free RSVP returns `GOING` at once; answers are validated (`400` on missing or invalid); a repeat RSVP is idempotent and takes one seat; the HTML confirmation goes to the email typed on the form
+- free tiers refuse escrow checkout and paid tiers refuse RSVP (`409` each)
+- "Who's coming" is visible to confirmed guests; anonymous visitors see only a count
+- approval: `PENDING_APPROVAL` (no seat taken), host notified, an attendee can't approve (`403`), host approves to `GOING` and the guest is notified, a second decision returns `409`; a declined guest can't re-request
+- paid escrow ticket is issued on the exact tier the app sent, and a purchase email is queued
+- Google Calendar `TEMPLATE` link, public event `.ics`, owner-only ticket `.ics` (`403` for others)
+- Apple Wallet JSON and ICS fallback without certificates, the Google Wallet fallback payload, and no pass for declined tickets (`409`)
+- announcements reach followers and ticket holders; turning off the host-updates preference suppresses them; announcing on another host's event is blocked
+- unread badge count, then `PATCH /api/notifications/read-all` brings it to 0
+- the Python outbox worker drains emails (`SIMULATED` without SMTP), and a bad internal token gets `401`
+- 24h reminder sets the flags and emails only subscribed guests (no duplicates on rerun); the 1h reminder fires at T-30min with `reminder_1h_sent=true`
+
+JUnit (`mvn test` in `backend-java`) adds `CalendarServiceTest`, `WalletPassServiceTest` (builds a real `.pkpass` and verifies its CMS signature with a self-signed certificate) and `RegistrationQuestionsTest`.
 
 ---
 

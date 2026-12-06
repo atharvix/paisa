@@ -6,17 +6,11 @@ import com.antiscam.ticketing.entity.*;
 import com.antiscam.ticketing.repository.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
-import java.time.OffsetDateTime;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,9 +29,10 @@ public class TicketBookingService {
     private final RazorpayRouteService razorpayRouteService;
     private final LedgerService ledgerService;
     private final SystemSettingsCache settingsCache;
-
-    @Value("${app.jwt.secret}")
-    private String qrSigningSecret;
+    private final TicketSigningService signingService;
+    private final RegistrationQuestions registrationQuestions;
+    private final NotificationService notificationService;
+    private final CalendarService calendarService;
 
     public TicketBookingService(TicketRepository ticketRepository,
                                 TicketTierRepository ticketTierRepository,
@@ -46,7 +41,11 @@ public class TicketBookingService {
                                 EscrowTransferRepository escrowTransferRepository,
                                 RazorpayRouteService razorpayRouteService,
                                 LedgerService ledgerService,
-                                SystemSettingsCache settingsCache) {
+                                SystemSettingsCache settingsCache,
+                                TicketSigningService signingService,
+                                RegistrationQuestions registrationQuestions,
+                                NotificationService notificationService,
+                                CalendarService calendarService) {
         this.ticketRepository = ticketRepository;
         this.ticketTierRepository = ticketTierRepository;
         this.eventRepository = eventRepository;
@@ -55,6 +54,10 @@ public class TicketBookingService {
         this.razorpayRouteService = razorpayRouteService;
         this.ledgerService = ledgerService;
         this.settingsCache = settingsCache;
+        this.signingService = signingService;
+        this.registrationQuestions = registrationQuestions;
+        this.notificationService = notificationService;
+        this.calendarService = calendarService;
     }
 
     /**
@@ -90,6 +93,13 @@ public class TicketBookingService {
         if (event.getStatus() != EventStatus.VERIFIED_LIVE) {
             throw new IllegalStateException("Event is not currently open for ticket sales. Status: " + event.getStatus());
         }
+
+        if (tier.getPrice().signum() <= 0) {
+            throw new IllegalStateException("'" + tier.getName() + "' is free. Use RSVP registration instead of escrow checkout.");
+        }
+
+        // Reject missing required host answers before any money moves
+        registrationQuestions.validateAnswers(event.getRegistrationQuestions(), request.getAnswers());
 
         if (tier.getAvailableSeats() <= 0) {
             throw new IllegalStateException("Selected ticket tier '" + tier.getName() + "' is completely SOLD OUT.");
@@ -167,19 +177,30 @@ public class TicketBookingService {
             throw new IllegalArgumentException("Invalid payment signature from gateway");
         }
 
-        // Re-lock ticket tier to convert reserved seat to permanently sold seat
-        // Find tier from order context or default to first available
-        // To be safe, look for tier matching pending reservation
-        List<TicketTier> candidateTiers = ticketTierRepository.findAll();
-        TicketTier tier = candidateTiers.stream()
-                .filter(t -> t.getReservedCount() > 0)
-                .findFirst()
-                .orElse(candidateTiers.get(0));
-
-        // Lock tier
-        tier = ticketTierRepository.findByIdForUpdate(tier.getId()).orElse(tier);
+        // Re-lock the ticket tier to convert the reserved seat into a permanently sold seat.
+        TicketTier tier;
+        if (request.getTicketTierId() != null) {
+            tier = ticketTierRepository.findByIdForUpdate(request.getTicketTierId())
+                    .orElseThrow(() -> new IllegalArgumentException("Ticket tier not found"));
+            if (request.getEventId() != null && !tier.getEvent().getId().equals(request.getEventId())) {
+                throw new IllegalArgumentException("Ticket tier does not belong to this event");
+            }
+        } else {
+            // Legacy clients that do not send the tier: fall back to the first tier holding a reservation.
+            List<TicketTier> candidateTiers = ticketTierRepository.findAll();
+            TicketTier candidate = candidateTiers.stream()
+                    .filter(t -> t.getReservedCount() > 0)
+                    .findFirst()
+                    .orElse(candidateTiers.get(0));
+            tier = ticketTierRepository.findByIdForUpdate(candidate.getId()).orElse(candidate);
+        }
+        if (tier.getPrice().signum() <= 0) {
+            throw new IllegalStateException("'" + tier.getName() + "' is free. Use RSVP registration instead of escrow checkout.");
+        }
         if (tier.getReservedCount() > 0) {
             tier.setReservedCount(tier.getReservedCount() - 1);
+        } else if (tier.getAvailableSeats() <= 0) {
+            throw new IllegalStateException("Selected ticket tier '" + tier.getName() + "' is completely SOLD OUT.");
         }
         tier.setSoldCount(tier.getSoldCount() + 1);
         ticketTierRepository.save(tier);
@@ -190,7 +211,7 @@ public class TicketBookingService {
         String ticketNumber = "TKT-EVT" + event.getId() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
 
         // Generate Signed QR Code Signature: HMAC-SHA256(ticketNumber + user + event)
-        String qrSignature = signQrPayload(ticketNumber, user.getId(), event.getId());
+        String qrSignature = signingService.signQrPayload(ticketNumber, user.getId(), event.getId());
 
         // Create Ticket Entity
         Ticket ticket = new Ticket();
@@ -204,6 +225,15 @@ public class TicketBookingService {
         ticket.setIdempotencyKey(request.getIdempotencyKey());
         ticket.setStatus(TicketStatus.PAID_HELD_IN_ESCROW);
         ticket.setQrCodeSignature(qrSignature);
+        ticket.setAttendeeName(blankToNull(request.getAttendeeName()) != null ? request.getAttendeeName().trim() : user.getFullName());
+        ticket.setAttendeeEmail(blankToNull(request.getAttendeeEmail()) != null ? request.getAttendeeEmail().trim() : user.getEmail());
+        ticket.setShowProfile(request.getShowProfile() == null || request.getShowProfile());
+        try {
+            ticket.setRegistrationAnswers(registrationQuestions.validateAnswers(event.getRegistrationQuestions(), request.getAnswers()));
+        } catch (IllegalArgumentException invalidAfterPayment) {
+            // Payment already captured: never lose the ticket over a form detail; answers were validated at initiate.
+            log.warn("Discarding invalid registration answers on paid ticket {}: {}", ticketNumber, invalidAfterPayment.getMessage());
+        }
         ticket = ticketRepository.save(ticket);
 
         // Record Double-Entry Financial Ledger Entries
@@ -228,28 +258,32 @@ public class TicketBookingService {
         );
 
         // 2. ESCROW_POOL -> PLATFORM_FEE_COLLECTED (Platform fee accrued)
-        ledgerService.recordEntry(
-                ticket.getPaymentGatewayPaymentId(),
-                "LEDGER_PLATFORM_FEE_" + ticket.getIdempotencyKey(),
-                "ESCROW_POOL_EVENT_" + event.getId(),
-                "PLATFORM_REVENUE",
-                platformFee,
-                "INR",
-                LedgerEntryType.PLATFORM_COMMISSION,
-                "{\"commissionPercent\":" + platformCommissionPercent + "}"
-        );
+        if (platformFee.signum() > 0) {
+            ledgerService.recordEntry(
+                    ticket.getPaymentGatewayPaymentId(),
+                    "LEDGER_PLATFORM_FEE_" + ticket.getIdempotencyKey(),
+                    "ESCROW_POOL_EVENT_" + event.getId(),
+                    "PLATFORM_REVENUE",
+                    platformFee,
+                    "INR",
+                    LedgerEntryType.PLATFORM_COMMISSION,
+                    "{\"commissionPercent\":" + platformCommissionPercent + "}"
+            );
+        }
 
         // 3. ESCROW_POOL -> GATEWAY_PROCESSING_FEE (Gateway charge deduction)
-        ledgerService.recordEntry(
-                ticket.getPaymentGatewayPaymentId(),
-                "LEDGER_GATEWAY_FEE_" + ticket.getIdempotencyKey(),
-                "ESCROW_POOL_EVENT_" + event.getId(),
-                "GATEWAY_FEES_RETAINED",
-                gatewayFee,
-                "INR",
-                LedgerEntryType.GATEWAY_PROCESSING_FEE,
-                "{\"gatewayFeePercent\":2.0}"
-        );
+        if (gatewayFee.signum() > 0) {
+            ledgerService.recordEntry(
+                    ticket.getPaymentGatewayPaymentId(),
+                    "LEDGER_GATEWAY_FEE_" + ticket.getIdempotencyKey(),
+                    "ESCROW_POOL_EVENT_" + event.getId(),
+                    "GATEWAY_FEES_RETAINED",
+                    gatewayFee,
+                    "INR",
+                    LedgerEntryType.GATEWAY_PROCESSING_FEE,
+                    "{\"gatewayFeePercent\":2.0}"
+            );
+        }
 
         // Update EscrowTransfer record for this event
         Optional<EscrowTransfer> escrowOpt = escrowTransferRepository.findByEventId(event.getId());
@@ -275,8 +309,29 @@ public class TicketBookingService {
         }
         escrowTransferRepository.save(escrow);
 
+        sendPurchaseConfirmation(user, ticket);
         return mapToTicketDetail(ticket);
     }
+
+    private void sendPurchaseConfirmation(User user, Ticket ticket) {
+        Event event = ticket.getEvent();
+        String rows = EmailTemplates.row("Ticket", EmailTemplates.esc(ticket.getTicketTier().getName() + " · " + ticket.getTicketNumber()))
+                + EmailTemplates.row("Paid", "₹" + ticket.getPurchasePrice().setScale(2, RoundingMode.HALF_UP).toPlainString() + " · held in escrow");
+        String buttons = EmailTemplates.button("View ticket", calendarService.ticketUrl(ticket), true)
+                + EmailTemplates.button("Add to Google Calendar", calendarService.googleCalendarUrl(event, ticket), false);
+        String html = EmailTemplates.eventEmail("Paid · held in escrow", "You're going to " + event.getTitle(),
+                "Your payment is locked in the Veritix escrow pool and only released to the host 12 hours after the event ends.",
+                event, rows, buttons, "We'll remind you 24 hours and 1 hour before it starts.");
+        notificationService.notify(user, NotificationType.TICKET_PURCHASED,
+                "Ticket confirmed: " + event.getTitle(),
+                ticket.getTicketTier().getName() + " · ₹" + ticket.getPurchasePrice().toPlainString() + " held in escrow until 12h after the event.",
+                event.getId(), ticket.getId(), null,
+                new NotificationService.EmailContent("Your ticket for " + event.getTitle(), html,
+                        "You're going to " + event.getTitle() + ". Ticket " + ticket.getTicketNumber() + ". " + calendarService.ticketUrl(ticket),
+                        "TICKET_PURCHASED", "TICKET_PURCHASED-" + ticket.getId(), ticket.getAttendeeEmail()));
+    }
+
+    private static String blankToNull(String s) { return s == null || s.isBlank() ? null : s; }
 
     @Transactional(readOnly = true)
     public List<CheckoutDTOs.TicketDetailResponse> getUserTickets(User user) {
@@ -316,19 +371,25 @@ public class TicketBookingService {
         resp.setCheckedInAt(ticket.getCheckedInAt());
         resp.setEscrowReleaseTime(ticket.getEvent().getEscrowReleaseTime());
         resp.setIdempotencyKey(ticket.getIdempotencyKey());
-        return resp;
-    }
 
-    private String signQrPayload(String ticketNumber, Long userId, Long eventId) {
-        try {
-            String data = ticketNumber + "|" + userId + "|" + eventId + "|ESCROW_VERIFIED";
-            Mac mac = Mac.getInstance("HmacSHA256");
-            SecretKeySpec key = new SecretKeySpec(qrSigningSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
-            mac.init(key);
-            byte[] hash = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (Exception e) {
-            return "SIG_" + UUID.randomUUID().toString().replace("-", "");
+        Event event = ticket.getEvent();
+        resp.setHostId(event.getHost().getId());
+        resp.setHostName(hostProfileRepository.findByUserId(event.getHost().getId())
+                .map(HostProfile::getBusinessName).orElse(event.getHost().getFullName()));
+        resp.setEventStatus(event.getStatus().name());
+        resp.setEscrowStatus(escrowTransferRepository.findByEventId(event.getId())
+                .map(e -> e.getStatus().name()).orElse(null));
+        resp.setCoverIndex(event.getCoverIndex() == null ? 0 : event.getCoverIndex().intValue());
+        resp.setCoverTemplate(event.getCoverTemplate());
+        resp.setRequiresApproval(event.getRequiresApproval());
+        resp.setAttendeeName(ticket.getAttendeeName());
+        resp.setAttendeeEmail(ticket.getAttendeeEmail());
+        resp.setShowProfile(ticket.getShowProfile());
+        if (ticket.getRegistrationAnswers() != null) {
+            resp.setRegistrationAnswers(registrationQuestions.parse(ticket.getRegistrationAnswers()));
         }
+        resp.setCreatedAt(ticket.getCreatedAt());
+        resp.setDecidedAt(ticket.getDecidedAt());
+        return resp;
     }
 }

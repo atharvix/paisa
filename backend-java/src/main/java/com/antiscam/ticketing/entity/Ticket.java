@@ -1,6 +1,8 @@
 package com.antiscam.ticketing.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
@@ -55,6 +57,28 @@ public class Ticket {
     @Column(name = "check_in_longitude", precision = 10, scale = 7)
     private BigDecimal checkInLongitude;
 
+    @Column(name = "attendee_name")
+    private String attendeeName;
+
+    @Column(name = "attendee_email")
+    private String attendeeEmail;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "registration_answers", columnDefinition = "jsonb")
+    private String registrationAnswers;
+
+    @Column(name = "show_profile", nullable = false)
+    private Boolean showProfile = true;
+
+    @Column(name = "decided_at")
+    private OffsetDateTime decidedAt;
+
+    @Column(name = "reminder_24h_sent", nullable = false)
+    private Boolean reminder24hSent = false;
+
+    @Column(name = "reminder_1h_sent", nullable = false)
+    private Boolean reminder1hSent = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt = OffsetDateTime.now();
 
@@ -96,6 +120,20 @@ public class Ticket {
     public void setCheckInLatitude(BigDecimal checkInLatitude) { this.checkInLatitude = checkInLatitude; }
     public BigDecimal getCheckInLongitude() { return checkInLongitude; }
     public void setCheckInLongitude(BigDecimal checkInLongitude) { this.checkInLongitude = checkInLongitude; }
+    public String getAttendeeName() { return attendeeName; }
+    public void setAttendeeName(String attendeeName) { this.attendeeName = attendeeName; }
+    public String getAttendeeEmail() { return attendeeEmail; }
+    public void setAttendeeEmail(String attendeeEmail) { this.attendeeEmail = attendeeEmail; }
+    public String getRegistrationAnswers() { return registrationAnswers; }
+    public void setRegistrationAnswers(String registrationAnswers) { this.registrationAnswers = registrationAnswers; }
+    public Boolean getShowProfile() { return showProfile; }
+    public void setShowProfile(Boolean showProfile) { this.showProfile = showProfile; }
+    public OffsetDateTime getDecidedAt() { return decidedAt; }
+    public void setDecidedAt(OffsetDateTime decidedAt) { this.decidedAt = decidedAt; }
+    public Boolean getReminder24hSent() { return reminder24hSent; }
+    public void setReminder24hSent(Boolean reminder24hSent) { this.reminder24hSent = reminder24hSent; }
+    public Boolean getReminder1hSent() { return reminder1hSent; }
+    public void setReminder1hSent(Boolean reminder1hSent) { this.reminder1hSent = reminder1hSent; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
 }

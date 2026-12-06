@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
-import { ShieldCheck, Lock, Mail, AlertCircle } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { Alert, PageBar, Poster } from '../components/ui';
+
+const DEMO = [
+  { label: 'Attendee', email: 'attendee1@gmail.com' },
+  { label: 'Verified host', email: 'host.verified@techfest.in' },
+  { label: 'Admin', email: 'admin@antiscam.io' }
+];
 
 export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -11,143 +17,55 @@ export const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
+  const from = (useLocation().state as { from?: string } | null)?.from;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
-
-    try {
-      const res = await api.login({ email, password });
-      if (res.success && res.data) {
-        login(res.data.accessToken, res.data.refreshToken, res.data.user);
-        if (res.data.user.role === 'ROLE_ADMIN') {
-          navigate('/admin');
-        } else if (res.data.user.role === 'ROLE_HOST') {
-          navigate('/host/events');
-        } else {
-          navigate('/wallet');
-        }
-      } else {
-        setError(res.message || 'Login failed. Please verify credentials.');
-      }
-    } catch (err: any) {
-      setError(err.message || 'Could not connect to authentication service');
-    } finally {
-      setLoading(false);
+    const res = await api.login({ email, password });
+    setLoading(false);
+    if (res.success && res.data) {
+      login(res.data.accessToken, res.data.refreshToken, res.data.user);
+      const role = res.data.user.role;
+      navigate(from || (role === 'ROLE_ADMIN' ? '/admin' : role === 'ROLE_HOST' ? '/host/events' : '/'), { replace: true });
+    } else {
+      setError(res.message || 'Login failed. Please check your email and password.');
     }
   };
 
-  const fillDemoAccount = (demoEmail: string) => {
-    setEmail(demoEmail);
-    setPassword('Password123!');
-  };
-
   return (
-    <div className="min-h-[80vh] flex items-center justify-center px-4 py-12">
-      <div className="w-full max-w-md space-y-6">
-        <div className="text-center">
-          <div className="w-12 h-12 rounded-xl bg-burgundy-700 border border-gold-500/50 flex items-center justify-center mx-auto mb-3 shadow-lg">
-            <ShieldCheck className="w-7 h-7 text-gold-400" />
+    <div className="push">
+      <PageBar back="/" />
+      <div className="px-6 pt-2 pb-10 md:py-10 stg max-w-md mx-auto">
+        <div className="md:card md:p-8">
+          <div className="flex gap-3 items-end">
+            <Poster title="Hi again" coverIndex={0} showText={false} style={{ width: 64, height: 64, borderRadius: 16, transform: 'rotate(-6deg)' }} />
+            <Poster title="Hi again" coverIndex={4} showText={false} style={{ width: 52, height: 52, borderRadius: 14, transform: 'rotate(8deg)' }} />
           </div>
-          <h2 className="font-editorial text-3xl font-bold text-white tracking-tight">
-            Sign In to Veritix
-          </h2>
-          <p className="text-xs text-slate-400 mt-1 font-mono">
-            Anti-Scam Event Ticketing &amp; Escrow Platform
-          </p>
-        </div>
+          <h1 className="t-display mt-6">Welcome <span className="t-serif" style={{ fontSize: 36 }}>back</span></h1>
+          <p className="t-body muted mt-1">Sign in to see your tickets and updates.</p>
 
-        {error && (
-          <div className="p-3.5 rounded-lg bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+          <form onSubmit={submit} className="mt-6">
+            <label className="lbl" htmlFor="li-email" style={{ marginTop: 0 }}>Email</label>
+            <input id="li-email" type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="you@example.com" />
+            <label className="lbl" htmlFor="li-pass">Password</label>
+            <input id="li-pass" type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+            {error && <Alert className="mt-4">{error}</Alert>}
+            <button type="submit" className="btn dark tap mt-6" disabled={loading}>{loading && <span className="mini-spin" />}Continue</button>
+          </form>
 
-        <form onSubmit={handleSubmit} className="editorial-card p-6 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Email Address
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg pl-9 pr-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-gold-500"
-              />
+          <p className="t-sm muted text-center mt-5">New here? <Link to="/register" className="tlink" state={{ from }}>Create an account</Link></p>
+
+          <div className="mt-8">
+            <div className="flex items-center gap-3 t-xs muted"><span className="flex-1" style={{ height: 1, background: 'var(--line)' }} />Demo accounts<span className="flex-1" style={{ height: 1, background: 'var(--line)' }} /></div>
+            <div className="flex gap-2 flex-wrap justify-center mt-3">
+              {DEMO.map((d) => (
+                <button key={d.email} type="button" className="chip tap" onClick={() => { setEmail(d.email); setPassword('Password123!'); }}>{d.label}</button>
+              ))}
             </div>
           </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Password
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg pl-9 pr-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-gold-500"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 rounded-lg bg-burgundy-700 hover:bg-burgundy-600 border border-gold-500/50 text-gold-200 text-sm font-semibold shadow-lg transition-all disabled:opacity-50"
-          >
-            {loading ? 'Authenticating...' : 'Sign In'}
-          </button>
-        </form>
-
-        {/* Demo Fast-Login Pills */}
-        <div className="editorial-card p-4 text-xs space-y-2">
-          <p className="font-semibold text-slate-300 font-mono text-[11px] uppercase text-center">
-            One-Click Demo Credentials:
-          </p>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('attendee1@gmail.com')}
-              className="py-1.5 px-2 rounded bg-[#0B0F17] border border-[#222E40] hover:border-gold-500/50 text-slate-300 text-[11px] truncate"
-            >
-              Attendee
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('host.verified@techfest.in')}
-              className="py-1.5 px-2 rounded bg-[#0B0F17] border border-[#222E40] hover:border-gold-500/50 text-gold-400 text-[11px] truncate"
-            >
-              Host (KYC)
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('admin@antiscam.io')}
-              className="py-1.5 px-2 rounded bg-[#0B0F17] border border-[#222E40] hover:border-gold-500/50 text-rose-300 text-[11px] truncate"
-            >
-              Admin
-            </button>
-          </div>
-          <p className="text-[10px] text-slate-500 text-center font-mono">
-            Default Password: <code className="text-gold-400">Password123!</code>
-          </p>
         </div>
-
-        <p className="text-center text-xs text-slate-400">
-          Don't have an account?{' '}
-          <Link to="/register" className="text-gold-400 hover:underline font-semibold">
-            Register here
-          </Link>
-        </p>
       </div>
     </div>
   );

@@ -1,379 +1,332 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
+import { MapPin, Share2, Lock, CalendarPlus, Download, ShieldCheck, BadgeCheck, Navigation, Users, ExternalLink } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { EventDetail, TicketTier } from '../types';
-import { EscrowBadge } from '../components/EscrowBadge';
-import {
-  MapPin, Calendar, Clock, ShieldCheck, CheckCircle2,
-  AlertCircle, Lock, ExternalLink
-} from 'lucide-react';
+import type { EventDetail, GuestList, HostPage, Ticket } from '../types';
+import { Avatar, DateTile, EscrowBadge, Empty, IconTile, PageBar, Poster, SecTitle, Spinner, TicketBadge, useToast } from '../components/ui';
+import { RegistrationSheet } from '../components/RegistrationSheet';
+import { TicketSheet } from '../components/TicketSheet';
+import { eventPriceLabel, minPrice } from '../components/EventCard';
+import { COVERS, dayNum, googleCalendarUrl, longDate, mapsUrl, monthShort, timeRange } from '../lib/kaigi';
 
-declare global {
-  interface Window {
-    Razorpay: any;
-  }
-}
+const STATUS_NOTE: Partial<Record<EventDetail['status'], string>> = {
+  PENDING_VERIFICATION: 'Waiting for compliance review',
+  DRAFT: 'Draft',
+  CANCELED: 'Canceled',
+  FROZEN_DISPUTE: 'Escrow frozen',
+  COMPLETED: 'Event ended',
+  RELEASED_SETTLED: 'Event ended'
+};
 
 export const EventDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const [event, setEvent] = useState<EventDetail | null>(null);
-  const [selectedTier, setSelectedTier] = useState<TicketTier | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [bookingLoading, setBookingLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successTicketId, setSuccessTicketId] = useState<number | null>(null);
-
-  const { isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
+  const { isAuthenticated, user } = useAuth();
+  const [event, setEvent] = useState<EventDetail | null>(null);
+  const [mine, setMine] = useState<Ticket | null>(null);
+  const [guests, setGuests] = useState<GuestList | null>(null);
+  const [host, setHost] = useState<HostPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [regOpen, setRegOpen] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!id) return;
-    api.getEventById(id)
-      .then(res => {
-        if (res.success && res.data) {
-          setEvent(res.data);
-          if (res.data.ticketTiers && res.data.ticketTiers.length > 0) {
-            setSelectedTier(res.data.ticketTiers[0]);
-          }
-        } else {
-          setError('Event not found');
-        }
-      })
-      .catch(err => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [id]);
+    const res = await api.getEventById(id);
+    if (!res.success || !res.data) { setError(res.message || 'Event not found'); setLoading(false); return; }
+    setEvent(res.data);
+    setLoading(false);
+    const [g, h, m] = await Promise.all([
+      api.guests(res.data.id),
+      api.host(res.data.hostId),
+      isAuthenticated ? api.myRegistration(res.data.id) : Promise.resolve(null)
+    ]);
+    if (g.success) setGuests(g.data);
+    if (h.success) setHost(h.data);
+    if (m && m.success) setMine(m.data || null);
+  }, [id, isAuthenticated]);
 
-  const handleCheckout = async () => {
-    if (!isAuthenticated) {
-      navigate('/login');
-      return;
-    }
+  useEffect(() => { window.scrollTo(0, 0); load(); }, [load]);
 
-    if (!event || !selectedTier) return;
-    if (selectedTier.availableSeats <= 0) {
-      setError('This tier is completely sold out.');
-      return;
-    }
+  if (loading) return <><PageBar /><Spinner label="Loading event" /></>;
+  if (error || !event) {
+    return <><PageBar /><Empty icon={<MapPin size={26} />} title="Event not found" body={error || undefined} action={<Link to="/discover" className="btn dark auto tap">Discover events</Link>} /></>;
+  }
 
-    setBookingLoading(true);
-    setError(null);
+  const isHost = user && (user.id === event.hostId || user.role === 'ROLE_ADMIN');
+  const ended = new Date(event.endTime).getTime() < Date.now();
+  const open = event.status === 'VERIFIED_LIVE' && !ended;
+  const soldOut = (event.ticketTiers || []).every((t) => t.availableSeats <= 0);
+  const free = minPrice(event) === 0;
+  const anyPaid = (event.ticketTiers || []).some((t) => Number(t.price) > 0);
+  const going = event.goingCount ?? event.totalTicketsSold;
+  const hostName = event.hostBusinessName || event.hostName;
+  const gcal = googleCalendarUrl(event, window.location.href);
 
-    const idempotencyKey = crypto.randomUUID();
-
-    try {
-      // 1. Atomically lock seat in DB and initiate order
-      const initRes = await api.initiateCheckout(event.id, selectedTier.id, idempotencyKey);
-      if (!initRes.success || !initRes.data) {
-        throw new Error(initRes.message || 'Failed to reserve seat. Tier may have sold out.');
-      }
-
-      const orderData = initRes.data;
-
-      // 2. Open Razorpay Checkout or Seamless Simulation Fallback
-      if (typeof window.Razorpay !== 'undefined') {
-        const options = {
-          key: orderData.keyId,
-          amount: Math.round(Number(orderData.amount) * 100),
-          currency: orderData.currency || 'INR',
-          name: 'Veritix Escrow Settlement',
-          description: `Pass for ${event.title}`,
-          order_id: orderData.razorpayOrderId,
-          handler: async (response: any) => {
-            try {
-              const verifyRes = await api.verifyPayment(
-                response.razorpay_order_id,
-                response.razorpay_payment_id,
-                response.razorpay_signature,
-                idempotencyKey
-              );
-              if (verifyRes.success && verifyRes.data) {
-                setSuccessTicketId(verifyRes.data.id);
-              } else {
-                setError(verifyRes.message || 'Payment verification failed');
-              }
-            } catch (vErr: any) {
-              setError(vErr.message);
-            } finally {
-              setBookingLoading(false);
-            }
-          },
-          prefill: {
-            name: user?.fullName || '',
-            email: user?.email || '',
-            contact: user?.phone || ''
-          },
-          theme: {
-            color: '#4A0E1C'
-          },
-          modal: {
-            ondismiss: () => setBookingLoading(false)
-          }
-        };
-
-        const rzp = new window.Razorpay(options);
-        rzp.on('payment.failed', (resp: any) => {
-          setError(resp.error?.description || 'Payment failed');
-          setBookingLoading(false);
-        });
-        rzp.open();
-      } else {
-        // Simulation mode verification for local bare-metal execution
-        const simPaymentId = `pay_sim_${crypto.randomUUID().slice(0, 10)}`;
-        const simSig = `sig_sim_${crypto.randomUUID().slice(0, 10)}`;
-        const verifyRes = await api.verifyPayment(
-          orderData.razorpayOrderId,
-          simPaymentId,
-          simSig,
-          idempotencyKey
-        );
-        if (verifyRes.success && verifyRes.data) {
-          setSuccessTicketId(verifyRes.data.id);
-        } else {
-          setError(verifyRes.message || 'Simulation payment verification failed');
-        }
-        setBookingLoading(false);
-      }
-    } catch (err: any) {
-      setError(err.message || 'An error occurred during booking');
-      setBookingLoading(false);
+  const share = async () => {
+    const data = { title: event.title, text: `${event.title} · ${longDate(event.startTime)}`, url: window.location.href };
+    if (navigator.share) { try { await navigator.share(data); } catch { /* dismissed */ } }
+    else {
+      try { await navigator.clipboard.writeText(window.location.href); toast('Link copied'); }
+      catch { toast('Copy the URL from the address bar', true); }
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-[70vh] flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-gold-500 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
+  const onRegistered = (t: Ticket) => {
+    setMine(t);
+    if (t.status !== 'PENDING_APPROVAL') {
+      setRegOpen(false);
+      toast(Number(t.purchasePrice) > 0 ? 'Payment locked in escrow. You’re going!' : 'You’re going! Ticket saved');
+      setTimeout(() => setTicketOpen(true), 320);
+    }
+    load();
+  };
+
+  const toggleFollow = async () => {
+    if (!isAuthenticated) { navigate('/login'); return; }
+    if (!host) return;
+    const res = host.following ? await api.unfollow(host.hostId) : await api.follow(host.hostId);
+    if (res.success && res.data) {
+      setHost({ ...host, following: res.data.following, followerCount: res.data.followerCount });
+      toast(res.data.following ? `Following ${host.name}` : `Unfollowed ${host.name}`);
+    } else toast(res.message || 'Could not update follow', true);
+  };
+
+  // ---------------------------------------------------------------- CTA state
+  let cta: React.ReactNode;
+  const hasLive = mine && ['GOING', 'PAID_HELD_IN_ESCROW', 'CHECKED_IN', 'DISPUTE_FROZEN', 'SETTLED_RELEASED', 'AUTO_REFUNDED'].includes(mine.status);
+  if (isHost && user?.id === event.hostId) {
+    cta = <Link to="/host/events" className="btn dark tap">Manage event</Link>;
+  } else if (hasLive) {
+    cta = <button type="button" className="btn dark tap" onClick={() => setTicketOpen(true)}>View Ticket</button>;
+  } else if (mine?.status === 'PENDING_APPROVAL') {
+    cta = <button type="button" className="btn light tap" onClick={() => setTicketOpen(true)}>Requested</button>;
+  } else if (mine?.status === 'DECLINED' && event.requiresApproval) {
+    cta = <button type="button" className="btn light" disabled>Request declined</button>;
+  } else if (!open) {
+    cta = <button type="button" className="btn light" disabled>{ended ? 'Event ended' : STATUS_NOTE[event.status] || 'Not open'}</button>;
+  } else if (soldOut) {
+    cta = <button type="button" className="btn light" disabled>Sold out</button>;
+  } else {
+    const label = event.requiresApproval && free && !anyPaid ? 'Request to Join' : free && !anyPaid ? 'Register' : 'Get Tickets';
+    cta = <button type="button" className="btn dark tap" onClick={() => (isAuthenticated ? setRegOpen(true) : navigate('/login', { state: { from: `/events/${event.id}` } }))}>{label}</button>;
   }
 
-  if (error && !event) {
-    return (
-      <div className="max-w-3xl mx-auto px-4 py-16 text-center">
-        <AlertCircle className="w-12 h-12 text-rose-500 mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-white mb-2">Error Loading Event</h2>
-        <p className="text-sm text-slate-400 mb-6">{error}</p>
-        <button
-          onClick={() => navigate('/')}
-          className="px-4 py-2 bg-burgundy-700 text-gold-300 rounded-lg text-sm font-semibold"
-        >
-          Return to Events
-        </button>
-      </div>
-    );
-  }
+  const coverBg = COVERS[((event.coverIndex ?? 0) % 8 + 8) % 8].bg;
+  const lockedGuests = guests && !guests.visible;
+  const shownGuests = guests?.guests || [];
 
-  if (!event) return null;
+  const hostCard = (
+    <div>
+      <SecTitle>Hosted by</SecTitle>
+      <div className="row" style={{ paddingTop: 14 }}>
+        <Link to={`/hosts/${event.hostId}`} className="flex items-center gap-3 flex-1 min-w-0 tap">
+          <Avatar initials={host?.initials} name={hostName} colorIndex={host?.colorIndex ?? event.hostId} size={48} square src={host?.avatarUrl} />
+          <span className="min-w-0">
+            <span className="flex items-center gap-1" style={{ fontWeight: 600 }}><span className="ell">{hostName}</span>{host?.verified && <BadgeCheck size={15} color="#2B7FFF" className="flex-none" />}</span>
+            <span className="t-sm muted ell">{host?.tagline || event.hostTagline || `${host?.followerCount ?? 0} followers`}</span>
+          </span>
+        </Link>
+        {!(user && user.id === event.hostId) && (
+          <button type="button" className={`btn sm tap ${host?.following ? 'light' : 'dark'}`} onClick={toggleFollow} aria-pressed={!!host?.following}>
+            {host?.following ? 'Following' : 'Follow'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const locationCard = (
+    <div>
+      <SecTitle>Location</SecTitle>
+      <a className="map tap" href={mapsUrl(event.venueLatitude, event.venueLongitude)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${event.venueName} in Maps`}>
+        <span className="map-r" style={{ left: 0, right: 0, top: '38%', height: 14 }} />
+        <span className="map-r" style={{ top: 0, bottom: 0, left: '30%', width: 12 }} />
+        <span className="map-r" style={{ top: 0, bottom: 0, left: '72%', width: 9, transform: 'rotate(14deg)' }} />
+        <span className="map-r" style={{ left: 0, right: 0, top: '74%', height: 9 }} />
+        <span className="map-src"><Navigation size={12} />Directions</span>
+        <span className="map-pin"><MapPin size={18} /></span>
+      </a>
+      <p className="t-sm muted mt-2">{event.venueName}, {event.venueAddress}</p>
+      <p className="t-xs muted mt-1">GPS check-in opens near the venue (geofenced) on the day.</p>
+    </div>
+  );
+
+  const myTicketBanner = mine && (
+    <button type="button" className="box w-full tap" onClick={() => setTicketOpen(true)}>
+      <div className="box-r">
+        <TicketBadge status={mine.status} />
+        <span className="flex-1 min-w-0 t-sm">{mine.status === 'PENDING_APPROVAL' ? 'Your request is with the host' : `${mine.tierName} · ${mine.ticketNumber}`}</span>
+        <span className="t-sm tlink">Open</span>
+      </div>
+    </button>
+  );
+
+  const escrowBanner = anyPaid && (
+    <div className="card p-4 flex gap-3 items-start">
+      <span className="set-i" style={{ width: 36, height: 36, borderRadius: 10, background: '#EAF1FF', color: '#2357C6' }}><ShieldCheck size={18} /></span>
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 flex-wrap"><span style={{ fontWeight: 600 }}>Escrow protected</span>
+          <EscrowBadge status={event.status === 'FROZEN_DISPUTE' ? 'FROZEN_DISPUTE' : event.status === 'RELEASED_SETTLED' ? 'RELEASED' : 'PAID_HELD_IN_ESCROW'} compact />
+        </div>
+        <p className="t-sm muted mt-1">Payments stay locked until 12h after the event. Guests at the venue can report a fake or empty venue with live GPS + camera; verified reports freeze the escrow and refund everyone.</p>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
-      {/* Top Banner / Escrow Guarantee */}
-      <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-gradient-to-r from-burgundy-900/60 to-[#131A26] border border-gold-500/30">
-        <div className="flex items-center gap-3">
-          <EscrowBadge holdDurationHours={12} />
-          <span className="text-xs text-slate-300 hidden sm:inline">
-            Held in escrow pool until 12 hours post-event. Zero risk of phantom venues.
-          </span>
-        </div>
-        <div className="text-xs font-mono text-gold-400">
-          Status: <strong className="text-white">{event.status}</strong>
-        </div>
-      </div>
+    <div className="push pb-28 md:pb-12">
+      <PageBar float title={event.title} right={<button type="button" className="rbtn tap" onClick={share} aria-label="Share"><Share2 size={18} /></button>} />
 
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
-        {/* Left 2 Cols: Event Info & Markdown */}
-        <div className="lg:col-span-2 space-y-8">
-          <div>
-            <h1 className="font-editorial text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
-              {event.title}
-            </h1>
-            <p className="text-sm text-gold-400 font-mono mt-2">
-              Organized by: <strong className="text-white">{event.hostBusinessName || event.hostName}</strong>
-            </p>
-          </div>
-
-          {/* Venue & Time Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="editorial-card p-4 space-y-2">
-              <div className="flex items-center gap-2 text-gold-400 text-xs font-mono font-semibold">
-                <MapPin className="w-4 h-4" />
-                <span>VENUE GEOLOCATION</span>
-              </div>
-              <p className="text-sm font-bold text-white">{event.venueName}</p>
-              <p className="text-xs text-slate-400 leading-relaxed">{event.venueAddress}</p>
-              <div className="pt-2 text-[11px] font-mono text-slate-500">
-                Coords: {Number(event.venueLatitude).toFixed(5)}, {Number(event.venueLongitude).toFixed(5)}
-              </div>
+      <div className="md:px-8 md:pt-8">
+        <div className="grid grid-cols-1 md:grid-cols-[340px_1fr] lg:grid-cols-[420px_1fr] gap-6 lg:gap-10 items-start">
+          {/* Left sticky column on laptop/desktop: square pastel poster + host card + location map */}
+          <aside className="flex flex-col gap-6 md:sticky md:top-24">
+            <div className="px-4 pt-[72px] md:p-0 md:bg-none" style={{ background: `linear-gradient(${coverBg}, #fff 70%)` }}>
+              <Poster title={event.title} coverIndex={event.coverIndex} template={event.coverTemplate}
+                      dateText={`${dayNum(event.startTime)} ${monthShort(event.startTime)}`} free={free} label={event.category || undefined}
+                      style={{ width: '100%', aspectRatio: '1', borderRadius: 18, boxShadow: '0 18px 44px rgba(19,21,23,.12)' }}>
+                {event.status !== 'VERIFIED_LIVE' && <span className="poster-chip">{STATUS_NOTE[event.status] || event.status}</span>}
+              </Poster>
             </div>
+            <div className="hidden md:block card p-5">{hostCard}</div>
+            <div className="hidden md:block card p-5">{locationCard}</div>
+          </aside>
 
-            <div className="editorial-card p-4 space-y-2">
-              <div className="flex items-center gap-2 text-gold-400 text-xs font-mono font-semibold">
-                <Calendar className="w-4 h-4" />
-                <span>SCHEDULE & ESCROW DATES</span>
-              </div>
-              <p className="text-xs text-slate-300">
-                <strong className="text-white">Starts:</strong> {new Date(event.startTime).toLocaleString()}
-              </p>
-              <p className="text-xs text-slate-300">
-                <strong className="text-white">Ends:</strong> {new Date(event.endTime).toLocaleString()}
-              </p>
-              <p className="text-xs text-emerald-400 pt-1 border-t border-slate-800">
-                <strong>Escrow Clearance:</strong> {new Date(event.escrowReleaseTime).toLocaleString()}
-              </p>
-            </div>
-          </div>
-
-          {/* Markdown Content Section */}
-          <div className="editorial-card p-6 sm:p-8 space-y-4">
-            <h2 className="font-editorial text-2xl font-bold text-white border-b border-[#222E40] pb-3">
-              Event Schedule &amp; Details
-            </h2>
-            <div className="prose prose-invert prose-gold max-w-none text-slate-300 leading-relaxed">
-              <ReactMarkdown rehypePlugins={[rehypeSanitize]}>
-                {event.descriptionMarkdown}
-              </ReactMarkdown>
-            </div>
-          </div>
-
-          {/* Venue Verification Proof Link */}
-          <div className="editorial-card p-4 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 text-slate-300">
-              <ShieldCheck className="w-5 h-5 text-emerald-400" />
-              <span>Host submitted verified venue booking permissions on record.</span>
-            </div>
-            <a
-              href={event.venueBookingProofUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-gold-400 hover:underline font-mono"
-            >
-              View Document <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-
-        {/* Right 1 Col: Ticket Tier Selection & Atomic Checkout */}
-        <div className="lg:col-span-1">
-          <div className="sticky top-24 editorial-card p-6 space-y-6">
+          {/* Right column: title, date/venue, registration/escrow card, attendees, description, tiers */}
+          <div className="min-w-0 px-4 md:px-0 pt-5 md:pt-0 flex flex-col gap-6 stg">
             <div>
-              <span className="text-[11px] font-mono uppercase tracking-wider text-gold-400 block mb-1">
-                Zero-Overselling Pass Selection
-              </span>
-              <h3 className="font-editorial text-2xl font-bold text-white">Select Access Tier</h3>
+              {event.category && <span className="badge past mb-2">{event.category}</span>}
+              <h1 className="t-title md:text-[32px] md:leading-[38px]">{event.title}</h1>
+              <Link to={`/hosts/${event.hostId}`} className="t-sm muted mt-1.5 inline-flex items-center gap-1 tap">
+                Hosted by <span className="tlink" style={{ fontWeight: 600 }}>{hostName}</span>
+                {host?.verified && <BadgeCheck size={15} color="#2B7FFF" aria-label="Verified host" />}
+              </Link>
             </div>
 
-            {error && (
-              <div className="p-3 rounded-lg bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {/* Success Modal Notification */}
-            {successTicketId && (
-              <div className="p-4 rounded-xl bg-emerald-950/90 border border-emerald-500/50 text-emerald-200 text-xs space-y-3">
-                <div className="flex items-center gap-2 font-bold text-sm text-emerald-300">
-                  <CheckCircle2 className="w-5 h-5" />
-                  Ticket Issued & Escrow-Protected!
+            <div className="flex flex-col gap-1">
+              <div className="row" style={{ paddingTop: 0 }}>
+                <DateTile iso={event.startTime} />
+                <div className="flex-1 min-w-0">
+                  <span className="block" style={{ fontWeight: 600 }}>{longDate(event.startTime)}</span>
+                  <span className="t-sm muted">{timeRange(event.startTime, event.endTime)} IST</span>
                 </div>
-                <p>Your cryptographically signed QR ticket is ready in your wallet.</p>
-                <button
-                  onClick={() => navigate('/wallet')}
-                  className="w-full py-2 bg-emerald-700 hover:bg-emerald-600 rounded-lg text-white font-semibold shadow"
-                >
-                  Open Ticket Wallet
-                </button>
               </div>
-            )}
-
-            {/* Tiers List */}
-            <div className="space-y-3">
-              {event.ticketTiers.map(tier => {
-                const isSoldOut = tier.availableSeats <= 0;
-                const isSelected = selectedTier?.id === tier.id;
-
-                return (
-                  <button
-                    key={tier.id}
-                    type="button"
-                    disabled={isSoldOut}
-                    onClick={() => setSelectedTier(tier)}
-                    className={`w-full text-left p-3.5 rounded-xl border transition-all ${
-                      isSelected
-                        ? 'bg-burgundy-900/60 border-gold-500 shadow-md ring-1 ring-gold-500/40'
-                        : isSoldOut
-                        ? 'bg-[#0B0F17]/50 border-slate-800 opacity-50 cursor-not-allowed'
-                        : 'bg-[#0B0F17] border-[#222E40] hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex justify-between items-start mb-1">
-                      <span className="font-bold text-white text-sm">{tier.name}</span>
-                      <span className="font-mono font-extrabold text-gold-300 text-base">
-                        ₹{Number(tier.price).toLocaleString()}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between items-center text-[11px] font-mono text-slate-400">
-                      <span>Total: {tier.totalCapacity}</span>
-                      <span className={isSoldOut ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
-                        {isSoldOut ? 'SOLD OUT' : `${tier.availableSeats} remaining`}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+              <a className="row tap" href={mapsUrl(event.venueLatitude, event.venueLongitude)} target="_blank" rel="noopener noreferrer">
+                <IconTile><MapPin size={20} /></IconTile>
+                <div className="flex-1 min-w-0">
+                  <span className="block ell" style={{ fontWeight: 600 }}>{event.venueName}</span>
+                  <span className="t-sm muted ell">{event.venueAddress}</span>
+                </div>
+                <ExternalLink size={15} className="muted flex-none" />
+              </a>
             </div>
 
-            {/* Order Summary */}
-            {selectedTier && (
-              <div className="p-3.5 rounded-xl bg-[#0B0F17] border border-[#222E40] space-y-2 text-xs">
-                <div className="flex justify-between text-slate-300">
-                  <span>Selected Tier</span>
-                  <span className="font-semibold text-white">{selectedTier.name}</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>Pessimistic DB Reservation</span>
-                  <span className="text-emerald-400 font-mono">Row-Locked</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>Escrow Protection Hold</span>
-                  <span className="text-gold-400 font-mono">12h Post-Event</span>
-                </div>
-                <div className="pt-2 border-t border-slate-800 flex justify-between font-bold text-sm text-white">
-                  <span>Total Amount</span>
-                  <span className="font-mono text-gold-300">₹{Number(selectedTier.price).toLocaleString()}</span>
-                </div>
-              </div>
-            )}
+            <div className="grid grid-cols-2 gap-2 max-w-md">
+              <a className="btn outline sm tap" style={{ width: '100%' }} href={gcal} target="_blank" rel="noopener noreferrer"><CalendarPlus size={16} />Google Calendar</a>
+              <a className="btn outline sm tap" style={{ width: '100%' }} href={api.eventIcsUrl(event.id)}><Download size={16} />.ics file</a>
+            </div>
 
-            <button
-              type="button"
-              disabled={bookingLoading || !selectedTier || selectedTier.availableSeats <= 0}
-              onClick={handleCheckout}
-              className="w-full py-3 rounded-xl bg-burgundy-700 hover:bg-burgundy-600 border border-gold-500/50 text-gold-200 text-sm font-bold shadow-xl transition-all disabled:opacity-50"
-            >
-              {bookingLoading ? (
-                <span className="inline-flex items-center gap-2">
-                  <div className="w-4 h-4 border-2 border-gold-300 border-t-transparent rounded-full animate-spin" />
-                  Securing Escrow Lock...
-                </span>
-              ) : selectedTier?.availableSeats && selectedTier.availableSeats <= 0 ? (
-                'Sold Out'
-              ) : (
-                'Reserve & Pay with Escrow Protection'
+            {/* Desktop registration / RSVP / escrow action card */}
+            <div className="hidden md:flex flex-col gap-3 card p-5">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <span className="t-xs muted block uppercase tracking-wider">Registration</span>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span className="t-title">{eventPriceLabel(event)}</span>
+                    <span className="t-sm muted">
+                      {event.requiresApproval && free ? '· Host approval required' : anyPaid ? '· Escrow protected' : `· ${going} going`}
+                    </span>
+                  </div>
+                </div>
+                <div className="min-w-[200px]">{cta}</div>
+              </div>
+              {myTicketBanner}
+              {anyPaid && (
+                <div className="pt-3 border-t border-line flex items-start gap-2.5">
+                  <ShieldCheck size={17} className="flex-none mt-0.5" color="#2357C6" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="t-sm" style={{ fontWeight: 600 }}>Escrow protection</span>
+                      <EscrowBadge status={event.status === 'FROZEN_DISPUTE' ? 'FROZEN_DISPUTE' : event.status === 'RELEASED_SETTLED' ? 'RELEASED' : 'PAID_HELD_IN_ESCROW'} compact />
+                    </div>
+                    <p className="t-xs muted mt-0.5">Funds stay locked until 12h after the event ends. Verified guest reports freeze payouts and trigger full refunds.</p>
+                  </div>
+                </div>
               )}
-            </button>
+            </div>
 
-            <p className="text-[11px] text-slate-500 text-center font-mono leading-relaxed">
-              * Payment is routed through Razorpay Linked Account Route with an irrevocable 12-hour hold.
-            </p>
+            {/* Mobile banners */}
+            {mine && <div className="md:hidden">{myTicketBanner}</div>}
+            {anyPaid && <div className="md:hidden">{escrowBanner}</div>}
+
+            <section>
+              <SecTitle right={<span className="t-xs flex items-center gap-1"><Users size={13} />{going} going</span>}>Who’s coming</SecTitle>
+              {going === 0 ? (
+                <p className="t-sm muted pt-4">Be the first to {event.requiresApproval ? 'request a spot' : 'register'}.</p>
+              ) : (
+                <div className={`mstack ${lockedGuests ? 'lock' : ''}`} aria-label={lockedGuests ? 'Guest list hidden' : 'Guest list'}>
+                  {(lockedGuests || shownGuests.length === 0 ? [0, 1, 2] : shownGuests.slice(0, 3).map((_, i) => i)).map((i) => {
+                    const g = shownGuests[i] || { name: 'Guest', initials: '•', colorIndex: i * 3 };
+                    return (
+                      <div key={i} className={`mcard m${i + 1}`} aria-hidden={lockedGuests ? true : undefined}>
+                        <div className="mc-top" style={{ background: COVERS[g.colorIndex % 8].bg }}>{lockedGuests ? '' : g.initials}</div>
+                        <div className="mc-b">
+                          <span className="t-h ell" style={{ fontSize: 15 }}>{lockedGuests ? 'Guest' : g.name}</span>
+                          <span className="t-sm muted">Going</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {lockedGuests && <span className="mlock"><Lock size={15} />{guests?.lockedReason || 'Register to see who’s coming'}</span>}
+                </div>
+              )}
+              {!lockedGuests && shownGuests.length > 3 && (
+                <div className="flex items-center gap-2 mt-1">
+                  <div className="facepile">{shownGuests.slice(3, 9).map((g, i) => <Avatar key={i} initials={g.initials} colorIndex={g.colorIndex} size={28} />)}</div>
+                  <span className="t-sm muted">+{shownGuests.length - 3} more</span>
+                </div>
+              )}
+            </section>
+
+            <section>
+              <SecTitle>About</SecTitle>
+              <div className="md pt-4"><ReactMarkdown rehypePlugins={[rehypeSanitize]}>{event.descriptionMarkdown}</ReactMarkdown></div>
+            </section>
+
+            {event.ticketTiers?.length > 1 && (
+              <section>
+                <SecTitle>Tickets</SecTitle>
+                {event.ticketTiers.map((t) => (
+                  <div key={t.id} className="row">
+                    <span className="flex-1 min-w-0"><span className="block" style={{ fontWeight: 600 }}>{t.name}</span><span className="t-sm muted">{t.availableSeats > 0 ? `${t.availableSeats} of ${t.totalCapacity} left` : 'Sold out'}</span></span>
+                    <span style={{ fontWeight: 600 }}>{Number(t.price) > 0 ? `₹${Number(t.price).toLocaleString('en-IN')}` : 'Free'}</span>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            <section className="md:hidden">{locationCard}</section>
+            <section className="md:hidden">{hostCard}</section>
           </div>
         </div>
       </div>
+
+      <div className="cta fix md:hidden">
+        <div className="flex-none" style={{ minWidth: 92 }}>
+          <span className="t-h">{eventPriceLabel(event)}</span>
+          <span className="t-xs muted">{event.requiresApproval && free ? 'Approval required' : anyPaid ? 'Escrow protected' : `${going} going`}</span>
+        </div>
+        <div className="flex-1">{cta}</div>
+      </div>
+
+      <RegistrationSheet event={event} open={regOpen} onClose={() => setRegOpen(false)} onDone={onRegistered} />
+      <TicketSheet ticket={mine} open={ticketOpen} onClose={() => setTicketOpen(false)} />
     </div>
   );
 };

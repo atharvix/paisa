@@ -1,28 +1,20 @@
-# Veritix — High-Contrast Editorial Frontend (React + Vite)
+# Veritix — Kaigi Frontend (React + Vite)
 
-> **Editorial High-Contrast User Interface for Anti-Scam Ticketing & Escrow Settlement**  
-> Built with **React 18**, **TypeScript**, **Vite**, **Tailwind CSS**, and **React Markdown** (`react-markdown` + `rehype-sanitize`). Designed with a luxury editorial aesthetic featuring deep burgundy (`#4A0E1C`), warm gold (`#D4AF37`), and crisp dark slate (`#0B0F17`), providing dedicated dashboards for Attendees, Event Hosts, and Platform Compliance Administrators.
+> Mobile-first React 18 + TypeScript + Tailwind 3 app in the **Kaigi** design system: escrow-protected RSVPs and tickets, QR passes, wallet and calendar export, in-app notifications and followable host pages.
 
 ---
 
-## 1. Editorial Design Tokens & Styling Architecture
+## 1. Kaigi Design System
 
-The frontend styling is configured in [`tailwind.config.js`](file:///d:/per-por/nikunj_bhaiya/frontend-react/tailwind.config.js) and [`src/index.css`](file:///d:/per-por/nikunj_bhaiya/frontend-react/src/index.css):
+| Token | Value |
+| :--- | :--- |
+| Surfaces | `#FFFFFF`, fills `#F4F5F6` |
+| Ink / muted | `#131517` / `#737577` |
+| Hairlines | `#EBECED` (`--line`), `#DCDDDE` (`--line-2`) |
+| Type | Inter (UI), Instrument Serif (accents), Bricolage Grotesque (posters), Space Mono (codes, tickets) |
+| Posters | 8 pastel geometric `COVERS` (ring, half, circle, bars, square, dots) plus 10 designed poster templates (`TEMPLATES`, `designPosterInner`) in `src/lib/kaigi.ts` |
 
-| Token Name | Hex Code | Purpose |
-| :--- | :--- | :--- |
-| `burgundy-700` | `#4A0E1C` | Primary brand background, luxury accents, CTA buttons |
-| `burgundy-900` | `#2E060F` | Deep container backgrounds, radial hero gradients |
-| `gold-500` | `#D4AF37` | Warm metallic gold accents, borders, icons, prices |
-| `gold-400` | `#E5C453` | Highlighted text, active tabs, status indicators |
-| `surface-dark` | `#0B0F17` | Root application background, deep dark canvas |
-| `surface-card` | `#131A26` | Editorial card surfaces, elevated panels |
-| `surface-border`| `#222E40` | Subtle structural dividing borders |
-
-### Typography
-- **Headings**: `Cinzel`, `Georgia`, serif (`font-editorial`).
-- **Body Text**: `Inter`, system-ui, sans-serif (`font-sans`).
-- **Data & Invariants**: `JetBrains Mono`, `monospace` (`font-mono`).
+Component classes live in `src/index.css` (`.shell`, `.btn`, `.badge`, `.chip`, `.seg`, `.sheet`/`.drawer`, `.tabbar`, `.ecard`, `.tl`, `.mstack`, `.qr-frame`, `.qcard`, `.tbl`, ...). Shared React primitives are in `src/components/ui.tsx`: Poster, Sheet, PageBar, Avatar, Switch, Alert, Empty, TicketBadge, EscrowBadge and Toast. The app renders in a phone-width column (`.shell`, 480px) with a frosted floating tab bar. Host studio and admin use the wide shell (`.shell.wide`, 1080px).
 
 ---
 
@@ -39,59 +31,31 @@ Variables are loaded dynamically via `import.meta.env` (configured in `.env` or 
 
 ---
 
-## 3. Role-Based Routing & Dashboards
+## 3. Routes
 
-The application implements client-side role guards via [`ProtectedRoute.tsx`](file:///d:/per-por/nikunj_bhaiya/frontend-react/src/components/ProtectedRoute.tsx):
+| Route | Screen |
+| :--- | :--- |
+| `/` | Home tab: upcoming / past timeline of your tickets (tap for the ticket sheet), "For you" posters |
+| `/discover` | Discover tab: search, category and free / this-week chips, "Calendars" host rail with Follow, event timeline |
+| `/notifications` | Notifications tab: grouped feed, unread filter, read-all; tapping opens the event, ticket or approval queue |
+| `/profile` | Profile tab: tickets, following, notification preferences, host / admin links, log out |
+| `/events/:id` | Event page: poster, host link, date / venue, calendar buttons, escrow card, "Who's coming", About, Location, Hosted by + Follow, and a CTA bar (Register / Request to Join / Get Tickets / View Ticket / Requested) |
+| `/hosts/:hostId` | Public host page: avatar, tagline, bio, followers, Follow / Following, updates, upcoming and past events |
+| `/tickets/:id` | Ticket deep link (used by emails, calendar entries and wallet passes) |
+| `/checkin/:ticketId` | Haversine GPS check-in (client-side distance preview, server-enforced geofence) |
+| `/report/:ticketId` | Live camera + GPS fake-venue report (EXIF-verified, crowd freeze) |
+| `/host/events`, `/host/create-event`, `/host/kyc` | Host studio: overview + escrow countdown, guests with approve / decline and answers, host page editor and announcements; event creation with cover picker, approval toggle, free / paid tiers and the questions builder; KYC |
+| `/admin`, `/admin/disputes`, `/admin/ledger`, `/admin/settings` | Compliance queues, disputes (freeze & refund / dismiss & release), audit ledger, platform settings |
 
-```
-/ (HomePage)                           # Public: Hero & verified event listing cards
-/login (LoginPage)                     # Public: 1-click demo login accounts
-/register (RegisterPage)               # Public: Account creation with role selection
-/events/:id (EventDetailPage)          # Public: Markdown description, tiers, Razorpay checkout
-
-─── Protected: Attendee (ROLE_ATTENDEE) ──────────────────────────────────────────
-/wallet (AttendeeDashboard)            # Ticket wallet, escrow status, refund timeline
-/checkin/:ticketId (CheckInPage)       # Real-time GPS verification against venue coords
-/report/:ticketId (ReportVenuePage)    # Mobile camera capture & EXIF fraud submission
-
-─── Protected: Organizer (ROLE_HOST, ROLE_ADMIN) ─────────────────────────────────
-/host/events (HostDashboard)           # Studio, escrow breakdown, hold timer, cancel
-/host/kyc (HostKycPage)                # PAN & bank account onboarding for linked payouts
-/host/create-event (CreateEventPage)   # Live Markdown editor, preview & venue pinpicker
-
-─── Protected: Compliance Admin (ROLE_ADMIN) ────────────────────────────────────
-/admin (AdminDashboard)                # Host KYC approval queue & venue deeds inspection
-/admin/disputes (AdminDisputesPage)    # Forensic dispute center (photo EXIF, manual overrides)
-/admin/settings (AdminSettingsPage)    # Real-time dynamic system parameter adjustment
-/admin/ledger (AdminLedgerPage)        # Immutable double-entry financial audit trail
-```
+`/wallet` redirects to `/`.
 
 ---
 
-## 4. Key Feature Flows & Components
+## 4. Key Flows
 
-### 1. Zero-Overselling Atomic Checkout (`EventDetailPage.tsx`)
-- Displays live remaining seats per ticket tier (`availableSeats = totalCapacity - (reservedCount + soldCount)`).
-- When the user selects a tier, `api.initiateCheckout` sends an idempotency key (UUID v4) to acquire an exclusive row lock on the server.
-- Seamlessly triggers Razorpay Checkout SDK (or falls back to an automated test simulator if demo keys are used).
-
-### 2. Cryptographic QR Pass Generator (`QrCodeModal.tsx`)
-- Renders an interactive, high-resolution QR canvas generated from the ticket's HMAC-SHA256 signature token.
-- Includes a center watermark crest (`VTX`), ticket pass number, and verification badges.
-
-### 3. High-Accuracy GPS Check-In (`CheckInPage.tsx`)
-- Invokes `navigator.geolocation.getCurrentPosition({ enableHighAccuracy: true })`.
-- Displays real-time device coordinates, accuracy error radius (enforcing $\le 150\text{m}$), and client-side Haversine distance to the venue.
-- Submits telemetry to `POST /api/geo/check-in` on the Python service.
-
-### 4. Forensic Camera Fraud Reporting (`ReportVenuePage.tsx`)
-- Native camera capture using `<input type="file" accept="image/*" capture="environment">`.
-- Captures live photos, extracts client-side preview, acquires current GPS coordinates, and submits multipart form data to `POST /api/geo/report-venue`.
-- Displays real-time feedback: EXIF camera validity, distance from venue, and whether the automatic crowd-consensus freeze was triggered.
-
-### 5. Escrow Clearance Countdown Timer (`CountdownTimer.tsx`)
-- Displays real-time ticking countdown (`HH:MM:SS`) to `event_end_time + 12 hours`.
-- Highlights that organizer personal/external bank balances are untouched while ticket proceeds remain locked in the multi-sig escrow pool.
+- **Registration sheet** (`components/RegistrationSheet.tsx`): tier picker, name and email, host questions (all 14 types), the guest-list visibility toggle, and "Total · all fees included". Free tiers call `POST /api/events/{id}/register`. Paid tiers open Razorpay checkout (simulated automatically when the order id starts with `order_sim_`) and then verify into escrow.
+- **Ticket sheet** (`components/TicketSheet.tsx`): signed QR (`VTX1|ticketNumber|signature`, rendered with `qrcode`), ticket and escrow badges, **Add to Wallet** (`.pkpass`, or an `.ics` fallback when the server has no Apple certificates), Google Wallet, Google Calendar, `.ics`, GPS check-in, fake-venue report, directions and the escrow explainer.
+- **Notifications** (`context/NotificationContext.tsx`): polls `/api/notifications/unread-count` every 30s and on window focus, and drives the dot on the tab bar and the bell.
 
 ---
 

@@ -1,14 +1,20 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { Navbar } from './components/Navbar';
+import { NotificationProvider } from './context/NotificationContext';
+import { ToastProvider } from './components/ui';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { TabBar } from './components/TabBar';
 
 import { HomePage } from './pages/HomePage';
+import { DiscoverPage } from './pages/DiscoverPage';
+import { NotificationsPage } from './pages/NotificationsPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { EventDetailPage } from './pages/EventDetailPage';
-import { AttendeeDashboard } from './pages/AttendeeDashboard';
+import { HostPublicPage } from './pages/HostPublicPage';
+import { TicketPage } from './pages/TicketPage';
 import { CheckInPage } from './pages/CheckInPage';
 import { ReportVenuePage } from './pages/ReportVenuePage';
 import { HostDashboard } from './pages/HostDashboard';
@@ -19,50 +25,64 @@ import { AdminDisputesPage } from './pages/AdminDisputesPage';
 import { AdminSettingsPage } from './pages/AdminSettingsPage';
 import { AdminLedgerPage } from './pages/AdminLedgerPage';
 
-export const App: React.FC = () => {
-  return (
-    <AuthProvider>
-      <BrowserRouter>
-        <div className="min-h-screen bg-[#0B0F17] flex flex-col font-sans text-slate-100">
-          <Navbar />
-          <main className="flex-1">
-            <Routes>
-              {/* Public Routes */}
+/** Phone-width column with the floating tab bar (Home, Discover, Notifications, Profile). */
+const TabShell: React.FC = () => (
+  <div className="shell tabs">
+    <main><Outlet /></main>
+    <TabBar />
+  </div>
+);
+
+/** Phone-width column for pushed screens (event, host, ticket, auth, check-in, report). */
+const PushShell: React.FC = () => (
+  <div className="shell"><main><Outlet /></main></div>
+);
+
+export const App: React.FC = () => (
+  <AuthProvider>
+    <NotificationProvider>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route element={<TabShell />}>
               <Route path="/" element={<HomePage />} />
+              <Route path="/discover" element={<DiscoverPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
+            </Route>
+
+            <Route element={<PushShell />}>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/events/:id" element={<EventDetailPage />} />
-
-              {/* Attendee Protected Routes */}
+              <Route path="/hosts/:hostId" element={<HostPublicPage />} />
               <Route element={<ProtectedRoute />}>
-                <Route path="/wallet" element={<AttendeeDashboard />} />
+                <Route path="/tickets/:id" element={<TicketPage />} />
                 <Route path="/checkin/:ticketId" element={<CheckInPage />} />
                 <Route path="/report/:ticketId" element={<ReportVenuePage />} />
               </Route>
+            </Route>
 
-              {/* Host Protected Routes */}
-              <Route element={<ProtectedRoute allowedRoles={['ROLE_HOST', 'ROLE_ADMIN']} />}>
-                <Route path="/host/events" element={<HostDashboard />} />
-                <Route path="/host/kyc" element={<HostKycPage />} />
-                <Route path="/host/create-event" element={<CreateEventPage />} />
-              </Route>
+            <Route element={<ProtectedRoute allowedRoles={['ROLE_HOST', 'ROLE_ADMIN']} />}>
+              <Route path="/host/events" element={<HostDashboard />} />
+              <Route path="/host/kyc" element={<HostKycPage />} />
+              <Route path="/host/create-event" element={<CreateEventPage />} />
+            </Route>
 
-              {/* Admin Protected Routes */}
-              <Route element={<ProtectedRoute allowedRoles={['ROLE_ADMIN']} />}>
-                <Route path="/admin" element={<AdminDashboard />} />
-                <Route path="/admin/disputes" element={<AdminDisputesPage />} />
-                <Route path="/admin/settings" element={<AdminSettingsPage />} />
-                <Route path="/admin/ledger" element={<AdminLedgerPage />} />
-              </Route>
-            </Routes>
-          </main>
-          <footer className="border-t border-[#222E40] py-6 text-center text-xs text-slate-500 font-mono">
-            VERITIX Anti-Scam Event Ticketing Protocol • Zero Overselling • Escrow Protected
-          </footer>
-        </div>
-      </BrowserRouter>
-    </AuthProvider>
-  );
-};
+            <Route element={<ProtectedRoute allowedRoles={['ROLE_ADMIN']} />}>
+              <Route path="/admin" element={<AdminDashboard />} />
+              <Route path="/admin/disputes" element={<AdminDisputesPage />} />
+              <Route path="/admin/settings" element={<AdminSettingsPage />} />
+              <Route path="/admin/ledger" element={<AdminLedgerPage />} />
+            </Route>
+
+            <Route path="/wallet" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
+    </NotificationProvider>
+  </AuthProvider>
+);
 
 export default App;

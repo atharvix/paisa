@@ -1,176 +1,90 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Scale, MapPin, Camera, ExternalLink } from 'lucide-react';
 import { api } from '../services/api';
-import { VenueDispute } from '../types';
-import {
-  ShieldAlert, Lock, CheckCircle2, AlertCircle,
-  ExternalLink, MapPin, Camera, RefreshCw
-} from 'lucide-react';
+import type { VenueDispute } from '../types';
+import { StudioLayout } from '../components/Studio';
+import { Empty, Spinner, useToast } from '../components/ui';
+import { relTime } from '../lib/kaigi';
+
+const EXIF_BADGE: Record<VenueDispute['exifValidationStatus'], string> = {
+  VERIFIED_VALID: 'going', SUSPECT_METADATA_MISSING: 'pending', TAMPERED_TIMESTAMPS: 'danger'
+};
+const STATUS_BADGE: Record<VenueDispute['status'], string> = {
+  PENDING_REVIEW: 'pending', RESOLVED_SCAM_CONFIRMED: 'danger', DISMISSED_FALSE_REPORT: 'past'
+};
 
 export const AdminDisputesPage: React.FC = () => {
+  const toast = useToast();
   const [disputes, setDisputes] = useState<VenueDispute[]>([]);
   const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [notes, setNotes] = useState<Record<number, string>>({});
 
-  const fetchDisputes = () => {
-    setLoading(true);
-    api.getDisputes()
-      .then(res => {
-        if (res.success && res.data) {
-          setDisputes(res.data);
-        }
-      })
-      .catch(err => setError(err.message))
-      .finally(() => setLoading(false));
-  };
+  const load = () => { setLoading(true); api.getDisputes().then((r) => r.success && r.data && setDisputes(r.data)).finally(() => setLoading(false)); };
+  useEffect(load, []);
 
-  useEffect(() => {
-    fetchDisputes();
-  }, []);
+  const byEvent = useMemo(() => {
+    const m = new Map<number, VenueDispute[]>();
+    disputes.forEach((d) => m.set(d.eventId, [...(m.get(d.eventId) || []), d]));
+    return [...m.entries()];
+  }, [disputes]);
 
-  const handleAction = async (eventId: number, action: string) => {
-    setActionLoading(eventId);
-    setError(null);
-    try {
-      const res = await api.disputeAction(
-        eventId,
-        action,
-        `Admin action performed on dispute console`
-      );
-      if (res.success) {
-        setMessage(res.message);
-        fetchDisputes();
-      } else {
-        setError(res.message || 'Action failed');
-      }
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setActionLoading(null);
-    }
+  const act = async (eventId: number, action: 'FORCE_FREEZE_AND_REFUND' | 'DISMISS_DISPUTE_AND_RELEASE') => {
+    const msg = action === 'FORCE_FREEZE_AND_REFUND' ? 'Freeze escrow and refund every guest for this event?' : 'Dismiss these reports and allow the payout to release?';
+    if (!window.confirm(msg)) return;
+    setBusy(eventId);
+    const r = await api.disputeAction(eventId, action, notes[eventId]);
+    setBusy(null);
+    if (r.success) { toast(action === 'FORCE_FREEZE_AND_REFUND' ? 'Escrow frozen, refunds issued' : 'Reports dismissed'); load(); }
+    else toast(r.message || 'Action failed', true);
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222E40] pb-6">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs font-semibold mb-2">
-            <ShieldAlert className="w-4 h-4 text-rose-400" />
-            Fraud &amp; Dispute Control Center
-          </div>
-          <h1 className="font-editorial text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-            Empty Venue Dispute Center
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Review crowd-sourced fraud reports with Pillow-parsed EXIF camera verification and live device GPS telemetry.
-          </p>
-        </div>
-
-        <button
-          onClick={fetchDisputes}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#131A26] border border-[#222E40] text-xs font-mono text-slate-300 hover:text-white"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Refresh Disputes
-        </button>
-      </div>
-
-      {error && (
-        <div className="p-3.5 rounded-lg bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {message && (
-        <div className="p-3.5 rounded-lg bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 text-xs">
-          {message}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="text-center py-20">
-          <div className="w-8 h-8 border-2 border-gold-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-sm text-slate-400 font-mono">Loading dispute reports...</p>
-        </div>
-      ) : disputes.length === 0 ? (
-        <div className="editorial-card p-12 text-center max-w-lg mx-auto font-mono text-slate-400 text-sm">
-          No open venue disputes recorded on platform.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {disputes.map(d => (
-            <div key={d.id} className="editorial-card p-6 flex flex-col justify-between space-y-4">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded ${
-                    d.exifValidationStatus === 'VERIFIED_VALID'
-                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
-                      : 'bg-rose-950 text-rose-300 border border-rose-500/40'
-                  }`}>
-                    EXIF: {d.exifValidationStatus}
-                  </span>
-                  <span className="text-xs font-mono text-slate-400">
-                    Dispute #{d.id} • Event #{d.eventId}
-                  </span>
-                </div>
-
-                <p className="text-xs font-mono text-slate-300 bg-[#0B0F17] p-3 rounded-lg border border-[#222E40] italic">
-                  "{d.reportText}"
-                </p>
-
-                {/* Evidence Metrics */}
-                <div className="grid grid-cols-2 gap-2 mt-3 font-mono text-xs">
-                  <div className="bg-[#0B0F17] p-2.5 rounded border border-[#222E40]">
-                    <span className="text-[10px] text-slate-500 block uppercase">Reporter Distance</span>
-                    <span className="text-gold-300 font-bold">{d.distanceFromVenueMeters} meters</span>
+    <StudioLayout kind="admin" title="Venue disputes" subtitle="Guest reports with live GPS and EXIF-checked photos. Freeze to refund everyone, or dismiss to release the payout.">
+      {loading ? <Spinner /> : byEvent.length === 0 ? <Empty icon={<Scale size={26} />} title="No disputes" body="Reports from guests at a venue will appear here." /> : (
+        <div className="flex flex-col gap-4 pb-10">
+          {byEvent.map(([eventId, list]) => {
+            const open = list.some((d) => d.status === 'PENDING_REVIEW');
+            return (
+              <section key={eventId} className="card p-5">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <Link to={`/events/${eventId}`} className="t-h tap">Event #{eventId}</Link>
+                    <span className="t-sm muted block">{list.length} report{list.length === 1 ? '' : 's'} · {list.filter((d) => d.exifValidationStatus === 'VERIFIED_VALID').length} with valid EXIF</span>
                   </div>
-                  <div className="bg-[#0B0F17] p-2.5 rounded border border-[#222E40]">
-                    <span className="text-[10px] text-slate-500 block uppercase">Camera Hardware</span>
-                    <span className="text-white truncate block">{d.exifCameraMake || 'N/A'} {d.exifCameraModel || ''}</span>
-                  </div>
+                  {open && (
+                    <div className="flex gap-2 flex-wrap">
+                      <button type="button" className="btn light sm tap" disabled={busy === eventId} onClick={() => act(eventId, 'DISMISS_DISPUTE_AND_RELEASE')}>Dismiss & release</button>
+                      <button type="button" className="btn sm tap" style={{ background: '#B42318', color: '#fff' }} disabled={busy === eventId} onClick={() => act(eventId, 'FORCE_FREEZE_AND_REFUND')}>Freeze & refund</button>
+                    </div>
+                  )}
                 </div>
-
-                {/* Photo Preview Link */}
-                <div className="mt-3">
-                  <a
-                    href={d.photoUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs text-gold-400 hover:underline font-mono"
-                  >
-                    <Camera className="w-4 h-4" /> View Forensic Camera Shot <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                {open && <input className="input mt-3" placeholder="Admin notes (optional)" value={notes[eventId] || ''} onChange={(e) => setNotes({ ...notes, [eventId]: e.target.value })} aria-label="Admin notes" />}
+                <div className="grid gap-3 md:grid-cols-2 mt-4">
+                  {list.map((d) => (
+                    <div key={d.id} className="box p-3">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`badge ${EXIF_BADGE[d.exifValidationStatus]}`}><Camera size={12} />{d.exifValidationStatus.replace(/_/g, ' ').toLowerCase()}</span>
+                        <span className={`badge ${STATUS_BADGE[d.status]}`}>{d.status.replace(/_/g, ' ').toLowerCase()}</span>
+                        <span className="t-xs muted ml-auto">{relTime(d.createdAt)}</span>
+                      </div>
+                      <p className="t-sm mt-2">{d.reportText}</p>
+                      <dl className="mt-2">
+                        <div className="kv"><dt className="flex items-center gap-1"><MapPin size={13} />Distance</dt><dd>{Math.round(d.distanceFromVenueMeters)} m (±{Math.round(d.gpsAccuracyMeters)} m)</dd></div>
+                        {(d.exifCameraMake || d.exifCameraModel) && <div className="kv"><dt>Camera</dt><dd>{[d.exifCameraMake, d.exifCameraModel].filter(Boolean).join(' ')}</dd></div>}
+                        {d.exifCaptureTime && <div className="kv"><dt>Captured</dt><dd>{new Date(d.exifCaptureTime).toLocaleString('en-IN')}</dd></div>}
+                      </dl>
+                      {d.photoUrl && <a className="t-sm tlink inline-flex items-center gap-1 mt-2" href={d.photoUrl.startsWith('http') ? d.photoUrl : `${api.pythonBase}${d.photoUrl}`} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />View photo</a>}
+                      {d.adminNotes && <p className="t-xs muted mt-2">Notes: {d.adminNotes}</p>}
+                    </div>
+                  ))}
                 </div>
-              </div>
-
-              {/* Manual Override Action Buttons */}
-              <div className="pt-4 border-t border-[#222E40] grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={actionLoading === d.eventId}
-                  onClick={() => handleAction(d.eventId, 'FORCE_FREEZE_AND_REFUND')}
-                  className="py-2 px-3 rounded-lg bg-rose-900/80 hover:bg-rose-800 text-rose-100 text-xs font-bold border border-rose-500/40 shadow"
-                >
-                  <Lock className="w-3.5 h-3.5 inline mr-1" />
-                  Force Freeze &amp; Refund
-                </button>
-
-                <button
-                  type="button"
-                  disabled={actionLoading === d.eventId}
-                  onClick={() => handleAction(d.eventId, 'DISMISS_DISPUTE_AND_RELEASE')}
-                  className="py-2 px-3 rounded-lg bg-[#1F293D] hover:bg-[#2A374F] text-slate-200 text-xs font-semibold border border-[#2E3C52]"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 inline mr-1 text-emerald-400" />
-                  Dismiss &amp; Clear Payout
-                </button>
-              </div>
-            </div>
-          ))}
+              </section>
+            );
+          })}
         </div>
       )}
-    </div>
+    </StudioLayout>
   );
 };

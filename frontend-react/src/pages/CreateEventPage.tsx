@@ -1,18 +1,18 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
-import { api } from '../services/api';
 import {
-  Calendar, MapPin, Plus, Trash2, ShieldCheck,
-  AlertCircle, Eye, Edit3, ArrowLeft
+  Plus, Trash2, MapPin, Eye, PenLine, Type, AlignLeft, CircleDot, ListChecks, CheckSquare, FileCheck2,
+  Linkedin, Github, AtSign, Instagram, Globe, Phone, Building2, BadgeInfo, X
 } from 'lucide-react';
+import { api } from '../services/api';
+import type { QuestionType, RegistrationQuestion } from '../types';
+import { StudioLayout } from '../components/Studio';
+import { Alert, Poster, Switch, useToast } from '../components/ui';
+import { CATEGORIES, COVERS, TEMPLATES, dayNum, monthShort } from '../lib/kaigi';
 
-interface TierInput {
-  name: string;
-  price: number;
-  totalCapacity: number;
-}
+interface TierInput { name: string; price: number; totalCapacity: number }
 
 const VENUE_PRESETS = [
   { name: 'Nimhans Convention Centre, Bengaluru', lat: 12.9392231, lon: 77.5956742, address: 'Hosur Main Rd, Lakkasandra, Bengaluru, Karnataka 560029' },
@@ -21,385 +21,219 @@ const VENUE_PRESETS = [
   { name: 'HICC Novotel, Hyderabad', lat: 17.4725100, lon: 78.3728200, address: 'Novotel & HICC Complex, Kondapur, Hyderabad, Telangana 500081' }
 ];
 
+const Q_TYPES: { type: QuestionType; label: string; icon: React.ReactNode }[] = [
+  { type: 'short', label: 'Short answer', icon: <Type size={16} /> },
+  { type: 'long', label: 'Paragraph', icon: <AlignLeft size={16} /> },
+  { type: 'one', label: 'Single choice', icon: <CircleDot size={16} /> },
+  { type: 'multi', label: 'Multiple choice', icon: <ListChecks size={16} /> },
+  { type: 'checkbox', label: 'Checkbox', icon: <CheckSquare size={16} /> },
+  { type: 'terms', label: 'Terms', icon: <FileCheck2 size={16} /> },
+  { type: 'company', label: 'Company', icon: <Building2 size={16} /> },
+  { type: 'title', label: 'Job title', icon: <BadgeInfo size={16} /> },
+  { type: 'linkedin', label: 'LinkedIn', icon: <Linkedin size={16} /> },
+  { type: 'github', label: 'GitHub', icon: <Github size={16} /> },
+  { type: 'x', label: 'X', icon: <AtSign size={16} /> },
+  { type: 'instagram', label: 'Instagram', icon: <Instagram size={16} /> },
+  { type: 'website', label: 'Website', icon: <Globe size={16} /> },
+  { type: 'phone', label: 'Phone', icon: <Phone size={16} /> }
+];
+const DEFAULT_LABEL: Partial<Record<QuestionType, string>> = {
+  company: 'Company', title: 'Job title', linkedin: 'LinkedIn profile', github: 'GitHub username', x: 'X handle',
+  instagram: 'Instagram handle', website: 'Website', phone: 'Phone number', terms: 'I agree to the event’s terms'
+};
+
+const DEFAULT_DESC = `Tell guests what to expect.\n\n### Agenda\n- Doors open and introductions\n- Talks and demos\n- Networking\n\n> Paid tickets stay in Veritix escrow until 12 hours after the event ends.`;
+
 export const CreateEventPage: React.FC = () => {
+  const navigate = useNavigate();
+  const toast = useToast();
   const [title, setTitle] = useState('');
-  const [descriptionMarkdown, setDescriptionMarkdown] = useState(
-    `# Event Overview\n\nWelcome to our flagship event!\n\n### Key Highlights\n- Deep dive into distributed architecture\n- Keynotes by industry leaders\n- Live networking\n\n> *Escrow Security*: All tickets are held in the Veritix platform escrow vault until 12 hours after the event concludes.`
-  );
+  const [category, setCategory] = useState('');
+  const [description, setDescription] = useState(DEFAULT_DESC);
+  const [preview, setPreview] = useState(false);
   const [venueName, setVenueName] = useState('');
   const [venueAddress, setVenueAddress] = useState('');
-  const [venueLatitude, setVenueLatitude] = useState<number>(12.9392231);
-  const [venueLongitude, setVenueLongitude] = useState<number>(77.5956742);
+  const [lat, setLat] = useState(12.9392231);
+  const [lon, setLon] = useState(77.5956742);
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
-  const [venueBookingProofUrl, setVenueBookingProofUrl] = useState('');
-  const [ticketTiers, setTicketTiers] = useState<TierInput[]>([
-    { name: 'Early Bird', price: 999, totalCapacity: 200 },
-    { name: 'General Admission', price: 1999, totalCapacity: 500 }
-  ]);
-  const [previewMarkdown, setPreviewMarkdown] = useState(false);
+  const [proofUrl, setProofUrl] = useState('');
+  const [tiers, setTiers] = useState<TierInput[]>([{ name: 'General', price: 0, totalCapacity: 100 }]);
+  const [requiresApproval, setRequiresApproval] = useState(false);
+  const [coverIndex, setCoverIndex] = useState(0);
+  const [template, setTemplate] = useState<string | null>(null);
+  const [questions, setQuestions] = useState<RegistrationQuestion[]>([]);
+  const [addOpen, setAddOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const navigate = useNavigate();
+  const hasFree = tiers.some((t) => Number(t.price) === 0);
+  const parsedStart = startTime ? new Date(startTime) : null;
+  const dateText = parsedStart && !Number.isNaN(parsedStart.getTime())
+    ? `${dayNum(parsedStart.toISOString())} ${monthShort(parsedStart.toISOString())}`
+    : undefined;
+  const posterTitle = title || 'Your event';
 
-  const handleApplyPreset = (preset: typeof VENUE_PRESETS[0]) => {
-    setVenueName(preset.name);
-    setVenueAddress(preset.address);
-    setVenueLatitude(preset.lat);
-    setVenueLongitude(preset.lon);
+  const preset = (p: typeof VENUE_PRESETS[0]) => { setVenueName(p.name); setVenueAddress(p.address); setLat(p.lat); setLon(p.lon); };
+  const setTier = (i: number, patch: Partial<TierInput>) => setTiers((xs) => xs.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+
+  const addQuestion = (type: QuestionType) => {
+    const q: RegistrationQuestion = {
+      id: `new${Date.now()}`, type, label: DEFAULT_LABEL[type] || '', required: type === 'terms',
+      options: type === 'one' || type === 'multi' ? ['Option 1', 'Option 2'] : undefined
+    };
+    setQuestions((qs) => [...qs, q]);
+    setAddOpen(false);
   };
+  const setQ = (i: number, patch: Partial<RegistrationQuestion>) => setQuestions((qs) => qs.map((q, j) => (j === i ? { ...q, ...patch } : q)));
 
-  const handleAddTier = () => {
-    setTicketTiers(prev => [...prev, { name: 'VIP Pass', price: 4999, totalCapacity: 100 }]);
-  };
+  const typeMeta = useMemo(() => Object.fromEntries(Q_TYPES.map((t) => [t.type, t])), []);
 
-  const handleRemoveTier = (index: number) => {
-    if (ticketTiers.length <= 1) return;
-    setTicketTiers(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const handleTierChange = (index: number, field: keyof TierInput, val: any) => {
-    setTicketTiers(prev => {
-      const copy = [...prev];
-      copy[index] = { ...copy[index], [field]: val };
-      return copy;
-    });
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (ticketTiers.length === 0) {
-      setError('At least one ticket tier is required');
-      return;
-    }
-
-    setLoading(true);
     setError(null);
-
-    try {
-      const res = await api.createEvent({
-        title,
-        descriptionMarkdown,
-        venueName,
-        venueAddress,
-        venueLatitude,
-        venueLongitude,
-        startTime: new Date(startTime).toISOString(),
-        endTime: new Date(endTime).toISOString(),
-        venueBookingProofUrl,
-        ticketTiers
-      });
-
-      if (res.success) {
-        navigate('/host/events');
-      } else {
-        setError(res.message || 'Failed to create event');
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error creating event');
-    } finally {
-      setLoading(false);
-    }
+    if (!tiers.length) { setError('Add at least one ticket tier.'); return; }
+    if (requiresApproval && !hasFree) { setError('Host approval applies to free RSVP tiers. Add a free tier or turn approval off.'); return; }
+    if (new Date(endTime) <= new Date(startTime)) { setError('The event must end after it starts.'); return; }
+    const badQ = questions.find((q) => !q.label.trim() || ((q.type === 'one' || q.type === 'multi') && (q.options || []).filter((o) => o.trim()).length < 2));
+    if (badQ) { setError('Every question needs a label, and choice questions need at least two options.'); return; }
+    setLoading(true);
+    const res = await api.createEvent({
+      title, descriptionMarkdown: description, venueName, venueAddress, venueLatitude: lat, venueLongitude: lon,
+      startTime: new Date(startTime).toISOString(), endTime: new Date(endTime).toISOString(), venueBookingProofUrl: proofUrl,
+      ticketTiers: tiers.map((t) => ({ name: t.name, price: Number(t.price) || 0, totalCapacity: Number(t.totalCapacity) })),
+      requiresApproval, coverIndex, coverTemplate: template, category: category || null,
+      registrationQuestions: questions.map(({ id, ...q }) => ({ ...q, options: q.options?.map((o) => o.trim()).filter(Boolean) }))
+    });
+    setLoading(false);
+    if (res.success) { toast('Event submitted for compliance review'); navigate(`/host/events${res.data ? `?event=${res.data.id}` : ''}`); }
+    else setError(res.message || 'Could not create the event');
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-10 space-y-8">
-      <button
-        onClick={() => navigate('/host/events')}
-        className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white"
-      >
-        <ArrowLeft className="w-4 h-4" /> Return to Studio
-      </button>
-
-      <div>
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-burgundy-900/60 border border-gold-500/40 text-gold-300 text-xs font-semibold mb-2">
-          <Calendar className="w-4 h-4 text-gold-400" />
-          Escrow Event Studio
-        </div>
-        <h1 className="font-editorial text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-          Create Escrow-Protected Event
-        </h1>
-        <p className="text-sm text-slate-400 mt-1">
-          Set up verified venue coordinates, configure ticket pricing tiers, and compose rich Markdown event descriptions.
-        </p>
-      </div>
-
-      {error && (
-        <div className="p-3.5 rounded-lg bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-8">
-        {/* Core Event Details */}
-        <div className="editorial-card p-6 sm:p-8 space-y-4">
-          <h2 className="font-editorial text-xl font-bold text-white border-b border-[#222E40] pb-3">
-            1. Basic Information
-          </h2>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Event Title
-            </label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={e => setTitle(e.target.value)}
-              placeholder="e.g. Global Distributed Systems Summit 2026"
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-                Start Date &amp; Time
-              </label>
-              <input
-                type="datetime-local"
-                required
-                value={startTime}
-                onChange={e => setStartTime(e.target.value)}
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-                End Date &amp; Time
-              </label>
-              <input
-                type="datetime-local"
-                required
-                value={endTime}
-                onChange={e => setEndTime(e.target.value)}
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Live Markdown Editor & Preview */}
-        <div className="editorial-card p-6 sm:p-8 space-y-4">
-          <div className="flex items-center justify-between border-b border-[#222E40] pb-3">
-            <h2 className="font-editorial text-xl font-bold text-white">
-              2. Event Description &amp; Schedule (Markdown)
-            </h2>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setPreviewMarkdown(false)}
-                className={`px-3 py-1 text-xs font-mono rounded ${!previewMarkdown ? 'bg-burgundy-700 text-gold-300 font-bold' : 'text-slate-400'}`}
-              >
-                <Edit3 className="w-3.5 h-3.5 inline mr-1" /> Edit
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMarkdown(true)}
-                className={`px-3 py-1 text-xs font-mono rounded ${previewMarkdown ? 'bg-burgundy-700 text-gold-300 font-bold' : 'text-slate-400'}`}
-              >
-                <Eye className="w-3.5 h-3.5 inline mr-1" /> Preview
-              </button>
-            </div>
-          </div>
-
-          {previewMarkdown ? (
-            <div className="prose prose-invert prose-gold max-w-none p-4 rounded-xl bg-[#0B0F17] border border-[#222E40] min-h-[220px]">
-              <ReactMarkdown rehypePlugins={[rehypeSanitize]}>
-                {descriptionMarkdown}
-              </ReactMarkdown>
-            </div>
-          ) : (
-            <textarea
-              required
-              rows={8}
-              value={descriptionMarkdown}
-              onChange={e => setDescriptionMarkdown(e.target.value)}
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg p-3.5 text-sm text-white font-mono placeholder-slate-500 focus:outline-none focus:border-gold-500"
-            />
-          )}
-        </div>
-
-        {/* Venue Coordinates Pinpicker */}
-        <div className="editorial-card p-6 sm:p-8 space-y-4">
-          <h2 className="font-editorial text-xl font-bold text-white border-b border-[#222E40] pb-3">
-            3. Venue Geolocation &amp; Anti-Scam Geofence
-          </h2>
-
-          {/* Quick Presets */}
-          <div>
-            <span className="text-[11px] font-mono text-slate-400 uppercase block mb-1.5">
-              Quick Venue Presets (India Metros):
-            </span>
+    <StudioLayout kind="host" title="New event" subtitle="Events go live after a quick compliance check of the venue booking. Followers are notified the moment it’s verified.">
+      <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[1fr_340px] pb-10">
+        <div className="min-w-0 flex flex-col gap-4">
+          <div className="card p-5">
+            <label className="lbl" htmlFor="ce-title" style={{ marginTop: 0 }}>Event name</label>
+            <input id="ce-title" className="input" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Bengaluru AI Builders Night" style={{ fontSize: 18, fontWeight: 600 }} />
+            <p className="lbl">Category</p>
             <div className="flex flex-wrap gap-2">
-              {VENUE_PRESETS.map((p, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => handleApplyPreset(p)}
-                  className="px-2.5 py-1 text-xs font-mono rounded bg-[#0B0F17] border border-[#222E40] hover:border-gold-500/50 text-slate-300"
-                >
-                  {p.name.split(',')[0]}
+              {CATEGORIES.map((c) => <button key={c} type="button" className={`chip tap ${category === c ? 'on' : ''}`} aria-pressed={category === c} onClick={() => setCategory(category === c ? '' : c)}>{c}</button>)}
+            </div>
+            <div className="grid sm:grid-cols-2 gap-x-3">
+              <div><label className="lbl" htmlFor="ce-start">Starts</label><input id="ce-start" type="datetime-local" className="input" required value={startTime} onChange={(e) => setStartTime(e.target.value)} /></div>
+              <div><label className="lbl" htmlFor="ce-end">Ends</label><input id="ce-end" type="datetime-local" className="input" required value={endTime} onChange={(e) => setEndTime(e.target.value)} /></div>
+            </div>
+          </div>
+
+          <div className="card p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="t-h">About</span>
+              <button type="button" className="btn light sm tap" onClick={() => setPreview((p) => !p)}>{preview ? <><PenLine size={15} />Edit</> : <><Eye size={15} />Preview</>}</button>
+            </div>
+            {preview ? <div className="md mt-3" style={{ minHeight: 200 }}><ReactMarkdown rehypePlugins={[rehypeSanitize]}>{description}</ReactMarkdown></div>
+              : <textarea className="input mt-3 t-mono" style={{ fontSize: 14 }} rows={10} value={description} onChange={(e) => setDescription(e.target.value)} aria-label="Description (Markdown)" />}
+            <p className="t-xs muted mt-2">Markdown supported.</p>
+          </div>
+
+          <div className="card p-5">
+            <span className="t-h flex items-center gap-2"><MapPin size={18} />Venue</span>
+            <p className="t-sm muted mt-1">The coordinates power GPS check-in and fraud reports, so be precise.</p>
+            <div className="flex flex-wrap gap-2 mt-3">
+              {VENUE_PRESETS.map((p) => <button key={p.name} type="button" className={`chip tap ${venueName === p.name ? 'on' : ''}`} onClick={() => preset(p)}>{p.name.split(',')[0]}</button>)}
+            </div>
+            <label className="lbl" htmlFor="ce-vn">Venue name</label>
+            <input id="ce-vn" className="input" required value={venueName} onChange={(e) => setVenueName(e.target.value)} />
+            <label className="lbl" htmlFor="ce-va">Address</label>
+            <input id="ce-va" className="input" required value={venueAddress} onChange={(e) => setVenueAddress(e.target.value)} />
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="lbl" htmlFor="ce-lat">Latitude</label><input id="ce-lat" type="number" step="any" className="input" required value={lat} onChange={(e) => setLat(Number(e.target.value))} /></div>
+              <div><label className="lbl" htmlFor="ce-lon">Longitude</label><input id="ce-lon" type="number" step="any" className="input" required value={lon} onChange={(e) => setLon(Number(e.target.value))} /></div>
+            </div>
+            <label className="lbl" htmlFor="ce-proof">Venue booking proof URL</label>
+            <input id="ce-proof" type="url" className="input" required value={proofUrl} onChange={(e) => setProofUrl(e.target.value)} placeholder="https://drive.example.com/booking-confirmation.pdf" />
+            <p className="t-xs muted mt-1">Only compliance reviewers see this.</p>
+          </div>
+
+          <div className="card p-5">
+            <div className="flex items-center justify-between gap-2"><span className="t-h">Tickets</span>
+              <button type="button" className="btn light sm tap" onClick={() => setTiers((xs) => [...xs, { name: 'VIP', price: 999, totalCapacity: 50 }])}><Plus size={15} />Add tier</button>
+            </div>
+            <p className="t-sm muted mt-1">Free tiers are instant RSVPs. Paid tiers go through Razorpay and are held in escrow.</p>
+            {tiers.map((t, i) => (
+              <div key={i} className="flex items-center gap-2 mt-3 flex-wrap sm:flex-nowrap">
+                <input className="input flex-1 min-w-[140px]" aria-label={`Tier ${i + 1} name`} required value={t.name} onChange={(e) => setTier(i, { name: e.target.value })} />
+                <label className="price-in"><span className="cur">₹</span><input type="number" min={0} step="1" aria-label={`Tier ${i + 1} price`} value={t.price} onChange={(e) => setTier(i, { price: Number(e.target.value) })} /></label>
+                <input type="number" min={1} className="input" style={{ width: 96 }} aria-label={`Tier ${i + 1} capacity`} value={t.totalCapacity} onChange={(e) => setTier(i, { totalCapacity: Number(e.target.value) })} />
+                <button type="button" className="mini-btn" onClick={() => setTiers((xs) => xs.filter((_, j) => j !== i))} disabled={tiers.length <= 1} aria-label={`Remove tier ${i + 1}`}><Trash2 size={17} /></button>
+              </div>
+            ))}
+            <div className="set-r mt-3" style={{ borderTop: '1px solid var(--line)' }}>
+              <span className="set-l"><span className="block">Require approval</span><span className="t-sm muted">{hasFree ? 'You approve each free RSVP before they get a ticket' : 'Add a free tier to use approvals'}</span></span>
+              <Switch checked={requiresApproval} onChange={setRequiresApproval} label="Require host approval" disabled={!hasFree} />
+            </div>
+          </div>
+
+          <div className="card p-5">
+            <span className="t-h">Registration questions</span>
+            <p className="t-sm muted mt-1">Asked when someone registers. Up to 12. Name and email are always collected.</p>
+            {questions.map((q, i) => (
+              <div key={q.id} className="qcard">
+                <div className="flex items-center justify-between">
+                  <span className="qtype">{typeMeta[q.type]?.icon}{typeMeta[q.type]?.label}</span>
+                  <button type="button" className="mini-btn" onClick={() => setQuestions((qs) => qs.filter((_, j) => j !== i))} aria-label="Remove question"><Trash2 size={16} /></button>
+                </div>
+                <input className="qin" value={q.label} onChange={(e) => setQ(i, { label: e.target.value })} placeholder="Question" aria-label="Question label" maxLength={200} />
+                {(q.type === 'one' || q.type === 'multi') && (
+                  <div className="mt-1">
+                    {(q.options || []).map((o, k) => (
+                      <div key={k} className="flex items-center gap-2">
+                        <span className="muted">{q.type === 'one' ? <CircleDot size={14} /> : <CheckSquare size={14} />}</span>
+                        <input className="qin sm" value={o} aria-label={`Option ${k + 1}`} onChange={(e) => setQ(i, { options: q.options!.map((x, m) => (m === k ? e.target.value : x)) })} />
+                        <button type="button" className="mini-btn" onClick={() => setQ(i, { options: q.options!.filter((_, m) => m !== k) })} aria-label="Remove option" disabled={(q.options || []).length <= 2}><X size={15} /></button>
+                      </div>
+                    ))}
+                    <button type="button" className="t-sm tlink mt-2" onClick={() => setQ(i, { options: [...(q.options || []), `Option ${(q.options || []).length + 1}`] })}>Add option</button>
+                  </div>
+                )}
+                <div className="qreq"><span className="t-sm">Required</span><Switch checked={q.required} onChange={(v) => setQ(i, { required: v })} label="Required" /></div>
+              </div>
+            ))}
+            {questions.length < 12 && (addOpen ? (
+              <div className="qgrid mt-3">
+                {Q_TYPES.map((t) => <button key={t.type} type="button" className="qadd tap" onClick={() => addQuestion(t.type)}><span className="qadd-i">{t.icon}</span>{t.label}</button>)}
+              </div>
+            ) : <button type="button" className="btn light sm tap mt-3" onClick={() => setAddOpen(true)}><Plus size={15} />Add question</button>)}
+          </div>
+        </div>
+
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-20 self-start w-full">
+          <div className="card p-4">
+            <Poster title={posterTitle} coverIndex={coverIndex} template={template} dateText={dateText} free={hasFree} label={category || undefined}
+                    style={{ width: '100%', aspectRatio: '1', borderRadius: 14 }} />
+            <p className="ce-sec">Shapes</p>
+            <div className="tpls">
+              {COVERS.map((c, i) => (
+                <button key={c.name} type="button" className={`tpl tap ${template === null && coverIndex === i ? 'on' : ''}`} onClick={() => { setCoverIndex(i); setTemplate(null); }} aria-label={`Cover ${c.name}`}>
+                  <Poster title="" coverIndex={i} showText={false} style={{ width: 52, height: 52, borderRadius: 10 }} />
+                </button>
+              ))}
+            </div>
+            <p className="ce-sec">Designed posters</p>
+            <div className="tpls">
+              {TEMPLATES.map((t) => (
+                <button key={t.id} type="button" className={`tpl tap ${template === t.id ? 'on' : ''}`} onClick={() => setTemplate(t.id)}>
+                  <Poster title={posterTitle} template={t.id} dateText={dateText} free={hasFree} style={{ width: 64, height: 64, borderRadius: 10 }} />
+                  {t.name}
                 </button>
               ))}
             </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-                Venue Name
-              </label>
-              <input
-                type="text"
-                required
-                value={venueName}
-                onChange={e => setVenueName(e.target.value)}
-                placeholder="e.g. Nimhans Convention Centre, Auditorium A"
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-                Venue Full Street Address
-              </label>
-              <input
-                type="text"
-                required
-                value={venueAddress}
-                onChange={e => setVenueAddress(e.target.value)}
-                placeholder="Hosur Main Road, Lakkasandra, Bengaluru"
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-                Exact Latitude (Decimal Degrees)
-              </label>
-              <input
-                type="number"
-                step="0.0000001"
-                required
-                value={venueLatitude}
-                onChange={e => setVenueLatitude(parseFloat(e.target.value))}
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-gold-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-                Exact Longitude (Decimal Degrees)
-              </label>
-              <input
-                type="number"
-                step="0.0000001"
-                required
-                value={venueLongitude}
-                onChange={e => setVenueLongitude(parseFloat(e.target.value))}
-                className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-gold-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase font-mono">
-              Venue Booking Proof Document URL (Required for Live Approval)
-            </label>
-            <input
-              type="url"
-              required
-              value={venueBookingProofUrl}
-              onChange={e => setVenueBookingProofUrl(e.target.value)}
-              placeholder="https://storage.antiscam.io/venues/auditorium_booking_deed.pdf"
-              className="w-full bg-[#0B0F17] border border-[#222E40] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-gold-500"
-            />
-          </div>
-        </div>
-
-        {/* Ticket Tiers Configuration */}
-        <div className="editorial-card p-6 sm:p-8 space-y-4">
-          <div className="flex items-center justify-between border-b border-[#222E40] pb-3">
-            <h2 className="font-editorial text-xl font-bold text-white">
-              4. Ticket Tiers &amp; Capacity
-            </h2>
-            <button
-              type="button"
-              onClick={handleAddTier}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D2738] hover:bg-[#253247] text-gold-300 border border-gold-500/30 text-xs font-mono font-bold"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Tier
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            {ticketTiers.map((tier, idx) => (
-              <div key={idx} className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-[#0B0F17] p-3.5 rounded-xl border border-[#222E40] items-center">
-                <div className="sm:col-span-2">
-                  <label className="block text-[10px] text-slate-400 font-mono uppercase mb-1">Tier Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={tier.name}
-                    onChange={e => handleTierChange(idx, 'name', e.target.value)}
-                    placeholder="Tier Name"
-                    className="w-full bg-[#131A26] border border-[#222E40] rounded px-2.5 py-1.5 text-xs text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] text-slate-400 font-mono uppercase mb-1">Price (INR)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    required
-                    value={tier.price}
-                    onChange={e => handleTierChange(idx, 'price', parseFloat(e.target.value))}
-                    className="w-full bg-[#131A26] border border-[#222E40] rounded px-2.5 py-1.5 text-xs text-gold-300 font-mono font-bold"
-                  />
-                </div>
-
-                <div className="flex items-end gap-2">
-                  <div className="flex-1">
-                    <label className="block text-[10px] text-slate-400 font-mono uppercase mb-1">Capacity</label>
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      value={tier.totalCapacity}
-                      onChange={e => handleTierChange(idx, 'totalCapacity', parseInt(e.target.value))}
-                      className="w-full bg-[#131A26] border border-[#222E40] rounded px-2.5 py-1.5 text-xs text-white font-mono"
-                    />
-                  </div>
-                  {ticketTiers.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTier(idx)}
-                      className="p-2 text-slate-500 hover:text-rose-400 mb-0.5"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full py-4 rounded-xl bg-burgundy-700 hover:bg-burgundy-600 border border-gold-500/50 text-gold-200 text-base font-bold shadow-2xl transition-all disabled:opacity-50"
-        >
-          {loading ? 'Submitting to Verification Queue...' : 'Publish Event Listing with Escrow Protection'}
-        </button>
+          {error && <Alert>{error}</Alert>}
+          <button type="submit" className="btn dark tap" disabled={loading}>{loading && <span className="mini-spin" />}Submit for review</button>
+        </aside>
       </form>
-    </div>
+    </StudioLayout>
   );
 };
